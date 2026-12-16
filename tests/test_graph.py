@@ -221,6 +221,30 @@ def test_partial_answer_with_invented_email_falls_back(tool_specs):
     assert llm.prompts["VerifierOutput"] == []  # caught before the LLM verifier
 
 
+def test_superlative_the_evidence_never_states_falls_back(tool_specs):
+    """golden none-07: planet-mars names Olympus Mons but only calls it "one of the largest
+    volcanoes", and geo-everest's "highest mountain" is about Earth. Neither answer may pass."""
+    llm = ScriptedLLM([rag_step("highest mountain on Mars")], [draft("Olympus Mons."), draft("Mount Everest.")])
+    tools = FakeTools(tool_specs, lambda *_: rag_result("geo-everest", "capital-kenya", "planet-mars"))
+    state = run("What is the highest mountain on Mars?", llm, tools)
+
+    assert state["final"]["status"] == "fallback"
+    assert verdict_checks(state) == ["superlative_guard"] * (1 + MAX_RETRIES)
+    assert "the highest" in state["verification_feedback"]
+    assert state["missing_info"] == "What is the highest mountain on Mars"
+    assert llm.prompts["VerifierOutput"] == []  # caught before the LLM verifier
+
+
+def test_superlative_stated_by_the_answer_source_reaches_the_llm_verifier(tool_specs):
+    llm = ScriptedLLM([rag_step("highest mountain on Earth")], [draft("Mount Everest.")])
+    tools = FakeTools(tool_specs, lambda *_: rag_result("geo-everest", "planet-mars"))
+    state = run("What is the highest mountain on Earth?", llm, tools)
+
+    assert state["final"]["status"] == "answered"
+    assert state["final"]["sources"] == ["geo-everest"]
+    assert verdict_checks(state) == ["llm"]
+
+
 def test_self_contradicting_verifier_pass_is_treated_as_fail(tool_specs):
     question = "What is the email address of user 2?"
     record = {"id": 2, "name": "Sam Demo", "city": "Tokyo", "member_since": 2021}

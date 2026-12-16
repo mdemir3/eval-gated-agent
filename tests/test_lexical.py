@@ -10,6 +10,8 @@ from agent.lexical import (
     question_parts,
     salient_phrases,
     salient_terms,
+    stated_superlatives,
+    unsupported_superlatives,
     unsupported_terms,
 )
 
@@ -114,4 +116,64 @@ def test_answer_fact_terms_count_distinct_new_facts():
     assert answer_fact_terms("It is sunny; Japan.", "What is the weather, and which country?", ["sunny"]) == [
         "Japan",
         "sunny",
+    ]
+
+
+# --- superlative guard: sentences taken from the corpus ------------------------------------
+
+MARS = (
+    "Mars has two small moons, Phobos and Deimos. "
+    "Olympus Mons on Mars is one of the largest volcanoes in the Solar System."
+)
+EVEREST_DOC = "Mount Everest is the highest mountain on Earth above sea level."
+SATURN = "Saturn is the second-largest planet in the Solar System. Titan, the largest moon of Saturn, has a thick atmosphere."
+JUPITER = "Jupiter is the fifth planet from the Sun and the largest planet in the Solar System."
+
+
+@pytest.mark.parametrize(
+    ("text", "stated"),
+    [
+        (EVEREST_DOC, {"highest"}),
+        (MARS, set()),  # "one of the largest"
+        ("Mount Kenya is the second-highest mountain in Africa.", set()),
+        ("It is among the oldest cities and the 2nd largest port.", set()),
+        (SATURN, {"largest"}),  # "second-largest planet" doesn't count, "the largest moon" does
+    ],
+)
+def test_stated_superlatives_ignore_hedges(text, stated):
+    assert stated_superlatives(text) == stated
+
+
+def test_superlative_the_answer_source_never_states_is_unsupported():
+    """golden none-07: planet-mars names Olympus Mons but never says it is the highest mountain."""
+    assert unsupported_superlatives("What is the highest mountain on Mars?", [MARS]) == ["highest"]
+
+
+def test_superlative_stated_about_another_subject_is_unsupported():
+    # "highest" is stated, but about Earth: Everest can't answer a question about Mars
+    assert unsupported_superlatives("What is the highest mountain on Mars?", [EVEREST_DOC, MARS]) == ["highest"]
+
+
+@pytest.mark.parametrize(
+    ("question", "sources"),
+    [
+        ("What is the highest mountain on Earth?", [EVEREST_DOC]),
+        ("What is the tallest mountain on Earth?", [EVEREST_DOC]),  # synonym
+        ("Which planet is the largest in the Solar System?", [JUPITER]),
+        ("How large is the largest moon of Saturn?", [SATURN]),  # "How" is not a subject
+        (
+            "Which city does user 1 live in, and what is the largest planet in the Solar System?",
+            ['{"id": 1, "city": "Paris"}', JUPITER],
+        ),
+        ("Is Olympus Mons one of the largest volcanoes?", [MARS]),  # the question itself hedges
+        ("What is the capital of Canada?", []),  # no superlative asked
+    ],
+)
+def test_supported_or_unasked_superlatives_pass(question, sources):
+    assert unsupported_superlatives(question, sources) == []
+
+
+def test_second_largest_does_not_answer_largest():
+    assert unsupported_superlatives("Which planet is the largest in the Solar System?", [SATURN.split(". ")[0]]) == [
+        "largest"
     ]

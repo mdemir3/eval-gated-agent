@@ -14,7 +14,13 @@ that aren't already in the question. "Why"/"how" parts ask for explanations,
 not names or numbers, so they don't count. It's a lower bound that catches
 half-answers like "Paris"; it cannot prove every part is answered.
 
-Both are lexical, not semantic: they cannot tell "Paris is the capital of
+Superlative guard: a question asking for "the highest mountain on Mars" needs an
+evidence item the answer rests on that states the superlative outright ("is the
+highest", not "one of the largest" or "second-highest") and names the question's
+subject (Mars). Without it, "Olympus Mons" passes the groundedness guard because
+the name is in the evidence, though nothing says it is the highest mountain.
+
+All are lexical, not semantic: they cannot tell "Paris is the capital of
 Japan" is wrong when both words occur in the evidence. That's the LLM
 verifier's job.
 """
@@ -49,6 +55,22 @@ _EXPLANATION_PART = re.compile(r"(?:why|how)\b(?!\s+(?:many|much|far|long|tall|o
 _IDENTIFIER = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+|https?://[^\s,;)\]]+", re.IGNORECASE)
 _TOKEN = re.compile(r"[A-Za-z0-9]+")
 _WORD_AND_SEP = re.compile(r"([A-Za-z0-9]+)([^A-Za-z0-9]*)")
+
+# Superlatives of degree, grouped with the synonyms that state the same thing
+# ("tallest mountain" is answered by "highest mountain"). Ordinals ("first", "last")
+# and "most"/"least" are left out: they are as often plain words as superlatives.
+_SUPERLATIVE_GROUPS = (
+    "highest tallest", "largest biggest", "closest nearest", "farthest furthest", "smallest",
+    "lowest", "longest", "shortest", "deepest", "widest", "oldest", "youngest", "earliest",
+    "hottest", "coldest", "heaviest", "lightest", "fastest", "slowest", "brightest", "greatest",
+)
+SUPERLATIVES = {word: frozenset(group.split()) for group in _SUPERLATIVE_GROUPS for word in group.split()}
+# Text right before a superlative that makes it not a claim of being *the* most:
+# "one of the largest", "among the oldest", "second-highest", "2nd largest".
+_HEDGED = re.compile(
+    r"(?:\b(?:one|some|any|several|two|three|few) of the|\bamong the"
+    r"|\b(?:second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)))[\s-]*$"
+)
 
 
 def fold(text: str) -> str:
@@ -109,6 +131,34 @@ def question_parts(question: str) -> list[str]:
 def fact_seeking_parts(parts: Sequence[str]) -> list[str]:
     """Parts that ask for a name, number or value (not a "why"/"how" explanation)."""
     return [p for p in parts if not _EXPLANATION_PART.match(p)]
+
+
+def stated_superlatives(text: str) -> set[str]:
+    """Superlatives `text` states outright: "the highest mountain" counts,
+    "one of the largest volcanoes" and "the second-largest planet" don't."""
+    lowered = text.lower()
+    return {
+        m.group()
+        for m in re.finditer(r"[a-z]+", lowered)
+        if m.group() in SUPERLATIVES and not _HEDGED.search(lowered[: m.start()])
+    }
+
+
+def unsupported_superlatives(question: str, source_texts: Sequence[str]) -> list[str]:
+    """Superlatives the question asks for that no single source text both states
+    outright (or by a synonym) and ties to the question part's subject: its names
+    and numbers, e.g. "Mars" in "What is the highest mountain on Mars?"."""
+    missing: list[str] = []
+    for part in question_parts(question):
+        asked = stated_superlatives(part)
+        if not asked:
+            continue
+        # Lowercase the first letter: "How"/"Near" are capitalised only as sentence starters.
+        subject = {t.lower() for t in salient_terms(part[:1].lower() + part[1:])}
+        sources = [text for text in source_texts if subject <= tokens(text)]
+        stated = set().union(*(stated_superlatives(text) for text in sources)) if sources else set()
+        missing += [word for word in sorted(asked) if not SUPERLATIVES[word] & stated and word not in missing]
+    return missing
 
 
 def answer_fact_terms(answer: str, question: str, api_values: Sequence[str] = ()) -> list[str]:
