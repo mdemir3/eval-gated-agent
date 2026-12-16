@@ -6,8 +6,9 @@
               a failed API call then falls back to rag_search. It then drafts an
               answer from the evidence only, one part at a time for compound
               questions. Nothing in here raises.
-* Verifier    groundedness guard (no invented names/numbers), completeness guard
-              (every part of a compound question answered), then an LLM fact-check
+* Verifier    groundedness guard (no invented names/numbers), superlative guard
+              ("the highest X on Y" must be stated, about Y, by the answer's sources),
+              completeness guard (every part of a compound question answered), then an LLM fact-check
               (a PASS that still names missing information counts as FAIL).
               FAIL with retries left loops back to the Researcher with feedback.
 * Fallback    a fixed refusal plus the sources consulted. Never a guess.
@@ -27,7 +28,9 @@ from agent.lexical import (
     fact_seeking_parts,
     question_parts,
     salient_terms,
+    stated_superlatives,
     tokens,
+    unsupported_superlatives,
     unsupported_terms,
 )
 from agent.llm import StructuredLLM
@@ -468,6 +471,8 @@ class AgentNodes:
         evidence = state.get("retrieved_chunks", [])
         missing = ""
         check = "drafter"
+        # The evidence items the answer rests on: shown as its sources, and checked by the superlative guard.
+        sources = resolve_sources(state.get("draft_sources", []), draft, question, evidence) if draft else []
         if not state.get("draft_sufficient") or not draft:
             verdict, feedback = "FAIL", "The evidence was judged insufficient to answer the question."
             if missing := state.get("draft_missing", ""):
@@ -476,6 +481,19 @@ class AgentNodes:
             check = "lexical_guard"
             verdict = "FAIL"
             feedback = f"The answer uses terms that appear nowhere in the evidence: {', '.join(unsupported)}."
+        elif superlatives := unsupported_superlatives(
+            question, [e["text"] for e in evidence if e["source_id"] in sources]
+        ):
+            check = "superlative_guard"
+            verdict = "FAIL"
+            word = superlatives[0]
+            feedback = (
+                f"The question asks for the {word}, but no evidence item the answer rests on "
+                f"({', '.join(sources) or 'none'}) says what is the {word} for the question's subject "
+                f'("one of the {word}" or "second-{word}" is not "the {word}"). '
+                "Answer only if the evidence states it; otherwise set sufficient to false."
+            )
+            missing = next(p for p in question_parts(question) if word in stated_superlatives(p))
         elif (
             len(parts := question_parts(question)) > 1
             and len(facts := answer_fact_terms(draft, question, api_text_values(evidence)))
@@ -514,7 +532,7 @@ class AgentNodes:
                 question=question,
                 status="answered",
                 answer=draft,
-                sources=resolve_sources(state.get("draft_sources", []), draft, question, evidence),
+                sources=sources,
                 verification_verdict="PASS",
                 retries=state.get("retries", 0),
                 tools_used=ordered_unique([c["tool"] for c in state.get("tool_calls", [])]),

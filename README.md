@@ -8,7 +8,7 @@ harness that gates every change to it in CI.
 The agent is a LangGraph state machine: **Planner → Researcher → Verifier**, with a
 bounded retry loop and a **Fallback** that refuses rather than guesses. Its tools
 (`rag_search` over a local ChromaDB corpus and `mock_api_get` over a deterministic
-fake REST API) are served over **MCP** from a separate process. A 21-case golden
+fake REST API) are served over **MCP** from a separate process. A 23-case golden
 dataset is scored by a **deterministic suite** (no LLM, no key) that blocks merges,
 and an optional **LLM-judge suite** (DeepEval) that runs only when a hosted judge
 key is configured.
@@ -40,7 +40,7 @@ ollama pull llama3.2:3b                 # if LLM_PROVIDER=ollama
 
 python -m evals.build_index --check     # embed corpus/ into .chroma (downloads the 90 MB embedding model once)
 python -m agent.main "Which city does user 3 live in, and which river is that city on?"
-pytest                                  # 131 unit tests, no LLM needed
+pytest                                  # 148 unit tests, no LLM needed
 python -m evals.run                     # deterministic eval suite; exits 1 on any failure
 python -m evals.run --suite all         # + LLM judge, if a hosted judge key is set
 ```
@@ -108,7 +108,7 @@ Verification: FAIL (retries: 2)
 | `rag` | 7 | corpus questions, including two-part ones ("who, and in what year?") |
 | `api` | 2 | demo-API lookups |
 | `multi_tool` | 6 | an API record feeds a corpus search (user → city → river); one hits the flaky endpoint |
-| `unanswerable` | 6 | not in the corpus, a 404, an always-500 endpoint, a field the record lacks, and a compound question whose first half the record answers but whose second half (an email) it can't. The only correct output is the Fallback |
+| `unanswerable` | 8 | not in the corpus, a 404, an always-500 endpoint, a field the record lacks, two compound questions whose first half the record answers but whose second half (an email, Jupiter's moon count) the sources can't, and a superlative the corpus never states (planet-mars calls Olympus Mons "one of the largest volcanoes", not the highest mountain). The only correct output is the Fallback |
 
 Each case lists its expected key facts, relevant doc ids and expected tools. A unit
 test checks that every expected key fact actually appears in the corpus or the API
@@ -141,37 +141,40 @@ a 3B model grading itself isn't evidence.
 
 ### Results
 
-CI run [43159021392](https://github.com/mdemir3/eval-gated-agent/actions/runs/43159021392)
-on commit `2ff537e`: GitHub Actions, Linux x86_64 (CPU), `ollama:llama3.2:3b`,
-temperature 0, seed 42.
+CI run [49695172916](https://github.com/mdemir3/eval-gated-agent/actions/runs/49695172916)
+(`workflow_dispatch`) on commit `b6fe84c`, which holds the same agent code, tests and
+golden set as the commit that added these numbers: GitHub Actions, Linux x86_64 (CPU),
+`ollama:llama3.2:3b`, temperature 0, seed 42.
 
 | Check | Result |
 |---|---|
-| Output format | 21/21 |
-| Tool-call correctness | 21/21 |
+| Output format | 23/23 |
+| Tool-call correctness | 23/23 |
 | Key facts | 15/15 |
 | Lexical groundedness | 15/15 |
 | Retrieval | 13/13 |
-| Refusal | 21/21 |
-| Limits | 21/21 |
-| **Cases passing every check** | **21/21** |
+| Refusal | 23/23 |
+| Limits | 23/23 |
+| **Cases passing every check** | **23/23** |
 | LLM-judge | not run (no key) |
 
 | Limit per question | Bound | Most used (case) |
 |---|---|---|
 | Graph steps (node runs) | 8 | 8 (every unanswerable case) |
-| Tool calls | 20 | 6 (multi-04) |
-| LLM calls | 1 + 3 × (question parts + 1) | 8 (multi-01, bound 10) |
-| Verifier retries | 2 | 2 |
+| Tool calls | 20 | 4 (none-03, none-04) |
+| LLM calls | 1 + 3 × (question parts + 1) | 7 (none-06 and none-08, bound 10) |
+| Verifier retries | 2 | 2 (every unanswerable case) |
 
-The run took 14.9 minutes and made 86 LLM calls for the 21 cases.
+The run took 14.4 minutes and made 93 LLM calls for the 23 cases.
 
 Output isn't fully deterministic on CI, even at temperature 0 with a fixed seed.
-multi-01 passed with 0 retries in the run for `7a22404` and needed 2 here, with no
-change to prompts or agent logic in between. Here its first draft named "Japan"
-before any retrieved evidence did, so the groundedness guard rejected it. A
-half-answer was then rejected by the completeness guard, and the third draft
-passed. See [Limitations](#limitations) before reading much into the 100%.
+multi-01 needed 2 verifier retries in run [43159021392](https://github.com/mdemir3/eval-gated-agent/actions/runs/43159021392)
+(commit `2ff537e`): its first draft named "Japan" before any retrieved evidence did.
+It needed none in run 47744383449 or in this one. No prompt changed in between, and
+the superlative guard added since doesn't apply to its question. Wall time depends
+on the runner: run [47744383449](https://github.com/mdemir3/eval-gated-agent/actions/runs/47744383449) took
+7.8 minutes (92 LLM calls) for the same 23 cases. See [Limitations](#limitations)
+before reading much into the 100%.
 
 ### CI: `.github/workflows/evals.yml`
 
@@ -208,6 +211,15 @@ These came out of measuring the agent rather than guessing:
   plain verifier's misses were half-answers that the completeness guard catches.
   After the LLM verifier, a consistency check treats a PASS that still names
   missing information as a FAIL: the 3B model sometimes mixes up its output fields.
+- **A superlative must be stated, about the question's subject, by the answer's
+  own sources.** CI run [47744383449](https://github.com/mdemir3/eval-gated-agent/actions/runs/47744383449) answered none-07 ("What is
+  the highest mountain on Mars?") with "Olympus Mons.". The name is in planet-mars,
+  which only calls it "one of the largest volcanoes", so the groundedness guard
+  passed it, and the LLM verifier said "supported". Now, when a question asks for
+  "the highest/largest/… X", one evidence item the answer rests on must state that
+  superlative outright (not "one of the …" or "second-…") and contain the
+  question's names (Mars). The subject matters: geo-everest, the top search hit for
+  that question, says "highest mountain", but about Earth.
 - **Sources are chosen lexically, not taken from the model's citations.** The model
   cited things like `/api/v1/evidence?ids=[capital-canada]`, or documents it hadn't
   used. Sources are the evidence items that contain the answer's specific terms.
@@ -227,17 +239,23 @@ These came out of measuring the agent rather than guessing:
 ## Limitations
 
 - **The golden set was also the development set.** I tuned the prompts and guards
-  while watching these cases. The few-shot examples use no golden data, but 21/21
+  while watching these cases. The few-shot examples use no golden data, but 23/23
   is a regression baseline, not a measure of how the agent generalises.
 - **The guards are lexical heuristics.** The groundedness guard can't catch a wrong
   pairing of words that both appear in the evidence. The completeness guard detects
-  parts with a regex on ", and which/what/who/in what …".
-- **Most refusals rest on the drafter.** In the reported run, the 6 unanswerable
-  cases went through 18 verifier passes. 15 were rejected because the drafter
-  declared the evidence insufficient, 1 by the groundedness guard (an invented
-  number, none-02), 1 by the LLM verifier and 1 by the consistency check (both
-  none-05). The whole-string email check did not fire; it is covered by unit tests,
-  including the none-06 scenario.
+  parts with a regex on ", and which/what/who/in what …". The superlative guard
+  knows a fixed list of degree superlatives (not "first" or "most") and checks
+  words, not scope: capital-kenya calls Mount Kenya "the highest mountain in Kenya"
+  and names Africa, so "Mount Kenya" would pass it as Africa's highest mountain.
+  The guard was written after none-07 failed, so none-07 passing is not
+  independent evidence that it generalises.
+- **Most refusals rest on the drafter.** In the reported run, the 8 unanswerable
+  cases went through 24 verifier passes. 16 were rejected because the drafter
+  declared the evidence insufficient, 4 by the groundedness guard (invented
+  numbers: none-02 twice, and none-08's "0 moons" and "4 moons" for Jupiter), 2 by
+  the superlative guard (none-07's "Olympus Mons.", twice) and 2 by the LLM verifier
+  (none-02 and none-05). The consistency check and the whole-string email check did
+  not fire; both are covered by unit tests, including the none-06 scenario.
 - `API_HINT_WORDS` (which words justify an API call) is specific to this mock API.
 - Answers from a 3B model are terse ("Paris; the river Seine.").
 - The judge suite hasn't produced scores for these results, because no hosted key was used.
