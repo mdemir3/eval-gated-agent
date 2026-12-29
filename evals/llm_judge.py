@@ -224,8 +224,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Judging {len(items)} answered case(s) of {len(saved)} from {args.results} ...", flush=True)
     judge = run_judge(items, threshold, budget_seconds=budget)
     lines = [f"# {args.title}", "", f"Answered cases scored from `{args.results}`: {len(judge.results)} of {len(items)}.", ""]
+    text = "\n".join(lines + render_judge(judge)).rstrip() + "\n"
     with open(args.report, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(lines + render_judge(judge)).rstrip() + "\n")
+        fh.write(text)
+    print(text, flush=True)  # also in the job log, for readers who can't open the summary or artifacts
     print(judge.status if not judge.ran else f"LLM-judge: {judge.status}, {'PASS' if judge.passed else 'FAIL'}")
     return 0 if judge.gate_passed else 1
 

@@ -214,6 +214,7 @@ def main(argv: list[str] | None = None) -> int:
 
     report = render_report(runs, judge, llm, args.suite, wall, args.dataset)
     Path(args.report).write_text(report, encoding="utf-8")
+    print("\n" + report, flush=True)  # also in the job log, for readers who can't open the summary or artifacts
     raw = [{"case": r["result"].case.id, "passed": r["result"].passed, "seconds": round(r["seconds"], 2),
             "checks": [c.__dict__ for c in r["result"].checks], "error": r["result"].error, "state": r["state"]}
            for r in runs]
