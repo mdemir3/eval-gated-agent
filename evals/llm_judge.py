@@ -145,7 +145,9 @@ def run_judge(
     for i, (case_id, state) in enumerate(items):
         if budget_seconds is not None and time.monotonic() - started > budget_seconds:
             report.skipped = len(items) - i
+            print(f"Time budget spent: {report.skipped} case(s) left unscored.", flush=True)
             break
+        case_started = time.monotonic()
         result = JudgeCaseResult(case_id)
         test_case = LLMTestCase(
             input=state["question"],
@@ -165,6 +167,10 @@ def run_judge(
         except Exception as exc:  # report the failure; never invent a score
             result.error = f"{type(exc).__name__}: {exc}"
         report.results.append(result)
+        # One line per case, so a long run shows progress in the job log rather than looking hung.
+        scores = (f"error ({result.error[:80]})" if result.error
+                  else f"faithfulness {result.faithfulness:.2f}, relevancy {result.answer_relevancy:.2f}")
+        print(f"[{i + 1:>2}/{len(items)}] {case_id:<11} {scores}  {time.monotonic() - case_started:5.1f}s", flush=True)
     return report
 
 
