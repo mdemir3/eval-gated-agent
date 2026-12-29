@@ -19,5 +19,5 @@ deepeval==4.3.2
 pytest==9.2.0
 
 # Config / typing
-pydantic==2.14.2
+pydantic==2.14.4
 python-dotenv==1.2.4
