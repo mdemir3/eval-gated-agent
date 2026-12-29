@@ -93,8 +93,9 @@ def load_golden(path: Path = GOLDEN_PATH) -> list[GoldenCase]:
 
 def _fold(text: str) -> str:
     text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
-    text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)  # 8,849 -> 8849
     text = re.sub(r"\b(\d+)(st|nd|rd|th)\b", r"\1", text)  # 17th -> 17
+    text = re.sub(r"(?<=\d)(?=[a-z])", " ", text)  # 31°C -> 31 c (the unit is its own token)
+    text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)  # 8,849 -> 8849
     return " ".join(re.findall(r"[a-z0-9]+", text))
 
 

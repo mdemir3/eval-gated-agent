@@ -10,8 +10,9 @@ bounded retry loop and a **Fallback** that refuses rather than guesses. Its tool
 (`rag_search` over a local ChromaDB corpus and `mock_api_get` over a deterministic
 fake REST API) are served over **MCP** from a separate process. A 23-case golden
 dataset is scored by a **deterministic suite** (no LLM, no key) that blocks merges,
-and an optional **LLM-judge suite** (DeepEval) that runs only when a hosted judge
-key is configured.
+and an **LLM-judge suite** (DeepEval). In CI the judge is a small local model that
+scores every run without a key and never blocks; a hosted judge joins the gate
+when its key is configured.
 
 Everything runs locally with Ollama. No API key is needed for the agent, the tests
 or the gate.
@@ -40,9 +41,11 @@ ollama pull llama3.2:3b                 # if LLM_PROVIDER=ollama
 
 python -m evals.build_index --check     # embed corpus/ into .chroma (downloads the 90 MB embedding model once)
 python -m agent.main "Which city does user 3 live in, and which river is that city on?"
-pytest                                  # 160 unit tests, no LLM needed
+pytest                                  # 190 unit tests, no LLM needed
 python -m evals.run                     # deterministic eval suite; exits 1 on any failure
-python -m evals.run --suite all         # + LLM judge, if a hosted judge key is set
+python -m evals.run --suite all         # + LLM judge (hosted key: gates; local judge: advisory)
+JUDGE_PROVIDER=ollama JUDGE_MODEL=qwen2.5:7b \
+  python -m evals.llm_judge --results eval-results.json   # judge saved answers with a local model
 python -m evals.run --dataset heldout    # cases never used for tuning (report only)
 ```
 
@@ -57,7 +60,7 @@ On macOS, keep the virtualenv outside iCloud- or Dropbox-synced folders.
 | `LLM_MODEL` | model for that provider, e.g. `llama3.2:3b` (required; no default in code) |
 | `LLM_TEMPERATURE`, `LLM_SEED` | default `0` and `42` |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_BASE_URL` | provider credentials / URL |
-| `JUDGE_PROVIDER`, `JUDGE_MODEL`, `JUDGE_THRESHOLD` | optional judge; provider/model fall back to `LLM_*`, threshold defaults to `0.7` |
+| `JUDGE_PROVIDER`, `JUDGE_MODEL`, `JUDGE_THRESHOLD` | optional judge. A hosted provider and its model fall back to `LLM_*`; `ollama` must be set explicitly, with a `JUDGE_MODEL` other than `LLM_MODEL`. Threshold defaults to `0.7` |
 | `CHROMA_DIR` | index location, default `.chroma` |
 
 The tool server subprocess gets only the SDK's safe default environment plus a few
@@ -117,16 +120,20 @@ data, so the dataset can't demand an answer the sources don't support.
 
 ### Held-out set: `evals/heldout.jsonl`
 
-9 cases (5 answerable, 4 unanswerable) written after the agent was tuned, and
-never used to tune it: a closest-to-the-Sun superlative the corpus states, a
-temperature only the weather record holds, a capital the corpus never gives
-(with "Mainz, Germany" in the printing-press doc as a tempting wrong answer), a
-missing order, a superlative nothing states ("coldest planet") and a field the
-user record lacks. CI runs them after the gate with `--dataset heldout` and adds
-the report to the job summary. They don't block a merge: their job is to show how
-far the golden 23/23 carries to questions nobody tuned for. The same unit tests
-check their key facts against the sources, and that no held-out question repeats
-a golden one.
+28 cases written after the agent was tuned, from the corpus and the mock API
+rather than from anything that failed during tuning, and never used to tune it:
+
+| Category | Cases | Examples |
+|---|---|---|
+| `rag` | 10 | a superlative the corpus states (closest to the Sun, largest planet), two facts in one answer (Mars's moons), an answer that sits in an unexpected document (Galileo is in the telescope doc) |
+| `api` | 4 | a temperature with a unit, a weather condition, an order item, a carrier only the flaky tracking endpoint has |
+| `multi_tool` | 3 | an API record feeds a corpus search (order → item → inventor, tracking city → country) |
+| `unanswerable` | 11 | tempting wrong answers in the corpus (Mainz for Germany's capital, the Wright brothers for a transatlantic flight, Mercury's "no moons" for Venus), a user's member-since year for a birth year, a missing order, a city with no weather record, an order with no tracking |
+
+CI runs them in their own job, beside the gate, and gives them their own report.
+They don't block a merge: their job is to show how far the golden 23/23 carries
+to questions nobody tuned for. The same unit tests check their key facts against
+the sources, and that no held-out question repeats a golden one.
 
 ### Deterministic suite (the gate)
 
@@ -145,61 +152,113 @@ semantic faithfulness. Semantic faithfulness is the judge suite's job. The eval
 normalises text with its own code rather than importing the agent's guard, so a bug
 in the agent can't make its own eval pass.
 
-### LLM-judge suite (optional)
+### LLM-judge suite
 
 DeepEval `FaithfulnessMetric` and `AnswerRelevancyMetric` on answered cases,
-threshold `0.7`. It runs only when the judge provider is `openai` or `anthropic` and
-its key is set. Otherwise the report says **`LLM-judge: not run (no key)`** and the
-suite scores nothing. A local model is deliberately not accepted as a judge, because
-a 3B model grading itself isn't evidence.
+threshold `0.7`. Which judge runs decides what its scores are allowed to do:
+
+| Judge | Set with | Effect |
+|---|---|---|
+| Hosted | `JUDGE_PROVIDER=openai` or `anthropic`, `JUDGE_MODEL`, and the key in `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` | part of the gate: a case below the threshold fails `--suite all` |
+| Local | `JUDGE_PROVIDER=ollama` and a `JUDGE_MODEL` that isn't `LLM_MODEL` | advisory: scores go in the report, the exit code ignores them |
+| Neither | | **`LLM-judge: not run (no key)`**, no scores |
+
+The local judge has to be a different model from the agent, so a model never
+grades its own answers; the code refuses `JUDGE_MODEL` equal to `LLM_MODEL`. CI
+uses `qwen2.5:7b` (Alibaba's Qwen family) against the agent's `llama3.2:3b`
+(Meta's Llama), and scores the answers the eval jobs saved, so the agent isn't run
+twice.
+
+The tradeoff is that a small local judge is a weak grader. I tried `qwen2.5:3b`
+first ([run 52449546273](https://github.com/mdemir3/eval-gated-agent/actions/runs/52449546273)): it gave correct answers like "Ottawa" a
+faithfulness of 0 and most answers a relevancy of 0, so its scores couldn't tell a
+right answer from a wrong one. The 7B model separates them much better (see
+Results), but it still misses wrong answers whose words are all in the evidence,
+and it rates some short correct two-part answers (multi-02, multi-04) low on relevancy.
+Output it can't parse is shown as `error`, never as a score. Read its numbers as a
+trend between runs and as pointers to cases worth opening, not as proof of
+faithfulness. That's why it can't block a merge. On a CPU runner it also has a
+time budget: cases it doesn't reach in 35 minutes are listed as not scored. In the
+reported run it needed 23 minutes for the golden set and 12 for the held-out set.
 
 ### Results
 
-CI run [49695172916](https://github.com/mdemir3/eval-gated-agent/actions/runs/49695172916)
-(`workflow_dispatch`) on commit `b6fe84c`, which holds the same agent code, tests and
-golden set as the commit that added these numbers: GitHub Actions, Linux x86_64 (CPU),
-`ollama:llama3.2:3b`, temperature 0, seed 42.
+CI run [52454055747](https://github.com/mdemir3/eval-gated-agent/actions/runs/52454055747) on commit `14b692b` (pull request #2), which holds the
+same agent code, datasets and judge code as the commit that added these numbers:
+GitHub Actions, Linux x86_64 (CPU), `ollama:llama3.2:3b`, temperature 0, seed 42.
+Golden and held-out are reported separately because only the golden set gates.
 
-| Check | Result |
-|---|---|
-| Output format | 23/23 |
-| Tool-call correctness | 23/23 |
-| Key facts | 15/15 |
-| Lexical groundedness | 15/15 |
-| Retrieval | 13/13 |
-| Refusal | 23/23 |
-| Limits | 23/23 |
-| **Cases passing every check** | **23/23** |
-| LLM-judge | not run (no key) |
+| Check | Golden (gate) | Held-out (report only) |
+|---|---|---|
+| Output format | 23/23 | 28/28 |
+| Tool-call correctness | 23/23 | 26/28 |
+| Key facts | 15/15 | 14/17 |
+| Lexical groundedness | 15/15 | 16/17 |
+| Retrieval | 13/13 | 12/13 |
+| Refusal | 23/23 | 24/28 |
+| Limits | 23/23 | 28/28 |
+| **Cases passing every check** | **23/23** | **22/28** |
+| Local judge (`qwen2.5:7b`, advisory): mean faithfulness | 0.98 (15 answered) | 0.84 (19 answered) |
+| Local judge: mean answer relevancy | 0.87 | 0.76 |
+| Hosted judge (gate) | not run (no key) | not run |
 
-| Limit per question | Bound | Most used (case) |
+The golden run took 12.1 minutes (103 LLM calls), the held-out run 16.0 minutes
+(108 LLM calls). Across the three CI runs on this pull request the held-out score
+was 23, 23 and 22 of 28; the case that moved, ho-api-02, answered "It is snowing in
+Oslo." where the eval wants the word "snow", and a verifier retry added a corpus
+search the case doesn't expect.
+
+What the held-out set found, in that run:
+
+- **Wrong answers built from real evidence** (ho-none-07, -08, -11): "Venus has no
+  moons." (the corpus says it of Mercury), "1847." for user 2's birth year (Bell's,
+  from the telephone doc), and the Wright brothers for a transatlantic flight. Every
+  word is in some evidence item, so the lexical guards pass them. The judge's
+  faithfulness caught the first (0.00) and missed the other two.
+- **An unsupported name in a two-part answer** (ho-multi-02): "Telescope; Riley
+  Demo." The planner never searched the corpus for the second part. The judge gave
+  it faithfulness 0.00.
+- **A superlative guard false alarm** (ho-rag-08): "Its deepest known point is the
+  Challenger Deep" doesn't read as a stated superlative, so the guard refused a
+  correct answer.
+
+These are the next things to fix, but fixing them makes those cases part of the
+development set, so new held-out cases should come with the fix.
+
+| Limit per question (golden) | Bound | Most used (case) |
 |---|---|---|
 | Graph steps (node runs) | 8 | 8 (every unanswerable case) |
-| Tool calls | 20 | 4 (none-03, none-04) |
-| LLM calls | 1 + 3 × (question parts + 1) | 7 (none-06 and none-08, bound 10) |
-| Verifier retries | 2 | 2 (every unanswerable case) |
-
-The run took 14.4 minutes and made 93 LLM calls for the 23 cases.
+| Tool calls | 20 | 4 (multi-01) |
+| LLM calls | 1 + 3 × (question parts + 1) | 8 (multi-01, bound 10) |
+| Verifier retries | 2 | 2 (every unanswerable case, and multi-01) |
 
 Output isn't fully deterministic on CI, even at temperature 0 with a fixed seed.
-multi-01 needed 2 verifier retries in run [43159021392](https://github.com/mdemir3/eval-gated-agent/actions/runs/43159021392)
-(commit `2ff537e`): its first draft named "Japan" before any retrieved evidence did.
-It needed none in run 47744383449 or in this one. No prompt changed in between, and
-the superlative guard added since doesn't apply to its question. Wall time depends
-on the runner: run [47744383449](https://github.com/mdemir3/eval-gated-agent/actions/runs/47744383449) took
-7.8 minutes (92 LLM calls) for the same 23 cases. See [Limitations](#limitations)
-before reading much into the 100%.
+multi-01 needed 2 verifier retries in this run and in run [43159021392](https://github.com/mdemir3/eval-gated-agent/actions/runs/43159021392)
+(its first draft named "Japan" before any retrieved evidence did), and none in run
+[49695172916](https://github.com/mdemir3/eval-gated-agent/actions/runs/49695172916), with no prompt change in between. Wall time depends on the
+runner: the same 23 golden cases have taken from 7.8 to 17.3 minutes. See
+[Limitations](#limitations) before reading much into the 100%.
 
 ### CI: `.github/workflows/evals.yml`
 
 1. **Unit tests**: CPU-only torch, build the index, `pytest`.
-2. **Eval suites**: install Ollama, pull `llama3.2:3b` (cached), `python -m evals.run --suite all`.
-   A non-zero exit fails the job, which blocks the merge once the job is a required check.
-   `eval-report.md` is appended to the job summary and uploaded with the raw
+2. **Eval suites** (the gate): install Ollama, pull `llama3.2:3b` (cached),
+   `python -m evals.run --suite all` on the golden set. A non-zero exit fails the
+   job, which blocks the merge once the job is a required check. Its report goes
+   in the job summary, titled "golden set (the gate)", and is uploaded with the raw
    `eval-results.json`.
+3. **Held-out set (report only)**: runs beside the gate with `--dataset heldout`.
+   Its report goes in its own job summary; a failing case never fails the job.
+4. **LLM judge, local (golden)** and **(heldout)**: after both, each pulls
+   `qwen2.5:7b` (cached) and scores the answers that set saved. Advisory, with a
+   35-minute budget; the scores go in each job's summary.
 
-To enable the judge, set repository variables `JUDGE_PROVIDER` / `JUDGE_MODEL` and
-the matching secret (`OPENAI_API_KEY` or `ANTHROPIC_API_KEY`).
+So each run shows three separate results: the golden gate, the held-out set, and
+the judge's scores for each.
+
+For a hosted judge in the gate, set the repository variables `JUDGE_PROVIDER`
+(`openai` or `anthropic`) and `JUDGE_MODEL`, and the matching repository secret,
+`OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. The local judge jobs keep running either way.
 
 ## Design notes
 
@@ -216,7 +275,10 @@ These came out of measuring the agent rather than guessing:
   and joining the answers fixed all six multi-part cases.
 - **Deterministic guards run before the LLM verifier.** A groundedness guard rejects
   answers containing names or numbers found in neither the evidence nor the
-  question. Emails and URLs are checked as whole strings: an invented
+  question. A unit written against its number ("31°C", "8,849m") is split off
+  first, so the number is checked and the unit letter isn't mistaken for a name:
+  held-out ho-api-01 failed its first draft because "31°C" became the token
+  "31C", which the weather record doesn't contain. Emails and URLs are checked as whole strings: an invented
   `riley.demo@example.com` is lowercase, and both "riley" and "demo" appear in user
   3's record, so a word-level check alone would let it through. A completeness
   guard rejects answers to an N-part question that state
@@ -256,16 +318,19 @@ These came out of measuring the agent rather than guessing:
 
 - **The golden set was also the development set.** I tuned the prompts and guards
   while watching these cases. The few-shot examples use no golden data, but 23/23
-  is a regression baseline, not a measure of how the agent generalises. The held-out set is a small first step toward that measure.
+  is a regression baseline, not a measure of how the agent generalises. The
+  28-case held-out set is the measure of that, reported separately; it's still
+  small, and written by the same person who tuned the agent.
 - **The guards are lexical heuristics.** The groundedness guard can't catch a wrong
   pairing of words that both appear in the evidence. The completeness guard detects
   parts with a regex on ", and which/what/who/in what …". The superlative guard
   knows a fixed list of degree superlatives (not "first" or "most"). Its scope
-  check reads only a prepositional phrase right after the superlative ("the
+  check reads a prepositional phrase right after the superlative ("the
   highest mountain in Kenya"), so it rejects Mount Kenya as Africa's highest
-  mountain, but a scope stated another way ("Kenya's highest mountain") isn't
-  checked. It also demands an outright statement, so "second-highest in Africa,
-  after Kilimanjaro" doesn't let Kilimanjaro through either. The guard was
+  mountain, and it reads a possessive right before the superlative ("Kenya's
+  highest mountain") the same way. A scope stated any other way isn't checked.
+  It also demands an outright statement, so "second-highest in Africa, after
+  Kilimanjaro" doesn't let Kilimanjaro through either. The guard was
   written after none-07 failed, so none-07 passing is not independent evidence
   that it generalises.
 - **Most refusals rest on the drafter.** In the reported run, the 8 unanswerable
@@ -277,7 +342,8 @@ These came out of measuring the agent rather than guessing:
   not fire; both are covered by unit tests, including the none-06 scenario.
 - `API_HINT_WORDS` (which words justify an API call) is specific to this mock API.
 - Answers from a 3B model are terse ("Paris; the river Seine.").
-- The judge suite hasn't produced scores for these results, because no hosted key was used.
+- The judge scores come from a local 7B model, not a hosted one, so they're advisory
+  (see [LLM-judge suite](#llm-judge-suite)). No hosted key has been used yet.
 
 ## Layout
 

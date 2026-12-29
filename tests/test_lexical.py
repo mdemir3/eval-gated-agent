@@ -28,6 +28,7 @@ EVIDENCE = (
         "They reached the summit in 1953.",
         "The summit is 8849 metres high.",  # digit grouping normalised
         "Everest is about 8,849 metres.",
+        "Its summit is about 8,849m above sea level.",  # unit written against the number
     ],
 )
 def test_grounded_answers_pass(answer):
@@ -72,6 +73,19 @@ def test_emails_and_urls_present_in_the_evidence_pass():
     evidence = '{"id": 7, "email": "help@demo.example", "site": "https://demo.example/help"}'
     answer = "You can write to help@demo.example or visit https://demo.example/help."
     assert unsupported_terms(answer, evidence) == []
+
+
+WEATHER_RECORD = '{"city": "Cairo", "condition": "clear", "temperature_c": 31}'
+
+
+@pytest.mark.parametrize("answer", ["It is 31°C in Cairo.", "It is 31 °C.", "31℃ and clear.", "31C"])
+def test_a_unit_against_a_grounded_number_passes(answer):
+    """held-out ho-api-01: "31°C" folded to the token "31C", which the record doesn't contain."""
+    assert unsupported_terms(answer, WEATHER_RECORD) == []
+
+
+def test_a_unit_does_not_hide_an_invented_number():
+    assert unsupported_terms("It is 32°C in Cairo.", WEATHER_RECORD) == ["32"]
 
 
 def test_accents_are_folded():
@@ -192,10 +206,16 @@ def test_superlative_scoped_to_another_place_is_unsupported():
         ("What is the highest mountain in Japan?", [FUJI]),
         ("What is the highest mountain?", [EVEREST_DOC]),  # no subject: any outright superlative counts
         ("What are the four largest islands of Japan?", ["Japan's four largest islands are Honshu, Hokkaido, Kyushu and Shikoku."]),
+        ("What is the largest ocean on Earth?", ["Earth\u2019s largest ocean is the Pacific."]),  # curly apostrophe
     ],
 )
 def test_superlative_in_the_subject_scope_passes(question, sources):
     assert unsupported_superlatives(question, sources) == []
+
+
+def test_superlative_scoped_by_a_possessive_to_another_place_is_unsupported():
+    source = "Kenya's highest mountain is Mount Kenya, in East Africa."
+    assert unsupported_superlatives("What is the highest mountain in Africa?", [source]) == ["highest"]
 
 
 def test_second_largest_does_not_answer_largest():
