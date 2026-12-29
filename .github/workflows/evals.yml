@@ -6,6 +6,8 @@
 #   - the held-out set (cases never used for tuning), in its own job;
 #   - a local LLM judge (a small Ollama model, not the agent's) that scores the
 #     saved answers of both sets, so the judge suite produces numbers with no secret.
+#     It takes 15 to 20 minutes after the eval jobs, so it runs on pushes to main
+#     and on manual runs ("Run workflow"), not on pull requests.
 name: evals
 
 on:
@@ -213,7 +215,8 @@ jobs:
   judge:
     name: LLM judge, local (${{ matrix.dataset }})
     needs: [evals, heldout]
-    if: ${{ !cancelled() }}
+    # Skipped on pull requests to keep PR checks short; advisory, so nothing waits on it.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
     strategy:
