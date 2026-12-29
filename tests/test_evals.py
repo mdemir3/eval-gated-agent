@@ -45,9 +45,9 @@ def test_golden_set_shape():
 
 def test_heldout_set_shape():
     ids = [c.id for c in HELDOUT]
-    assert len(HELDOUT) >= 8 and len(set(ids)) == len(ids)
+    assert len(HELDOUT) >= 20 and len(set(ids)) == len(ids)
     assert all(i.startswith("ho-") for i in ids)
-    assert sum(not c.answerable for c in HELDOUT) >= 3 and sum(c.answerable for c in HELDOUT) >= 3
+    assert sum(not c.answerable for c in HELDOUT) >= 8 and sum(c.answerable for c in HELDOUT) >= 8
     for case in HELDOUT:
         assert case.answerable == (case.category != "unanswerable")
         assert set(case.expected_tools) <= {"rag_search", "mock_api_get"}
