@@ -229,10 +229,47 @@ def test_superlative_the_evidence_never_states_falls_back(tool_specs):
     state = run("What is the highest mountain on Mars?", llm, tools)
 
     assert state["final"]["status"] == "fallback"
-    assert verdict_checks(state) == ["superlative_guard"] * (1 + MAX_RETRIES)
-    assert "the highest" in state["verification_feedback"]
+    # "Olympus Mons" is in the Mars text but never called the highest; "Mount Everest"
+    # isn't in any text about Mars, so the subject guard stops it first.
+    assert verdict_checks(state) == ["superlative_guard"] + ["subject_guard"] * MAX_RETRIES
     assert state["missing_info"] == "What is the highest mountain on Mars"
     assert llm.prompts["VerifierOutput"] == []  # caught before the LLM verifier
+
+
+def test_answer_taken_from_another_subject_falls_back(tool_specs):
+    """dev ho-none-07: planet-mercury says "It has no moons"; nothing says it of Venus.
+    "Venus has no moons" passes the groundedness guard word by word but must not pass."""
+    llm = ScriptedLLM([rag_step("moons of Venus")], [draft("Venus has no moons.")])
+    tools = FakeTools(tool_specs, lambda *_: rag_result("planet-venus", "planet-mercury"))
+    state = run("How many moons does Venus have?", llm, tools)
+
+    assert state["final"]["status"] == "fallback"
+    assert verdict_checks(state) == ["subject_guard"] * (1 + MAX_RETRIES)
+    assert "Venus" in state["verification_feedback"]
+    assert llm.prompts["VerifierOutput"] == []  # caught before the LLM verifier
+
+
+def test_unsearched_part_is_searched_on_retry(tool_specs):
+    """dev ho-multi-02: the plan only looked up the order, so the second part had no
+    evidence. The subject guard sends the retry to search for that part."""
+    question = "What item is in order 1001, and who used an improved version of it in 1610 to discover moons of Jupiter?"
+    record = {"id": 1001, "user_id": 2, "item": "telescope", "status": "shipped"}
+    llm = ScriptedLLM(
+        [api_step("/orders/1001")],
+        [draft("The item is a telescope."), draft("It was shipped."), draft("The item is a telescope."), draft("Galileo Galilei.")],
+        verdicts=[PASS],
+    )
+    tools = FakeTools(
+        tool_specs,
+        lambda name, *_: api_result("/orders/1001", record) if name == "mock_api_get" else rag_result("invention-telescope"),
+    )
+    state = run(question, llm, tools)
+
+    assert state["final"]["status"] == "answered"
+    assert verdict_checks(state) == ["subject_guard", "llm"]
+    retry_call = state["tool_calls"][-1]
+    assert retry_call["tool"] == "rag_search" and "Jupiter" in retry_call["args"]["query"]
+    assert "Galileo" in state["final"]["answer"]
 
 
 def test_superlative_stated_by_the_answer_source_reaches_the_llm_verifier(tool_specs):

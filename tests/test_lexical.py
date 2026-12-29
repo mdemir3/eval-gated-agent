@@ -11,6 +11,7 @@ from agent.lexical import (
     salient_phrases,
     salient_terms,
     stated_superlatives,
+    unanchored_parts,
     unsupported_superlatives,
     unsupported_terms,
 )
@@ -222,3 +223,56 @@ def test_second_largest_does_not_answer_largest():
     assert unsupported_superlatives("Which planet is the largest in the Solar System?", [SATURN.split(". ")[0]]) == [
         "largest"
     ]
+
+
+MERCURY = ("planet-mercury", "Mercury is the planet closest to the Sun. It has no moons.")
+VENUS = ("planet-venus", "Venus is the second planet from the Sun and the hottest planet in the Solar System.")
+TELEPHONE = ("invention-telephone", "Bell was born in Edinburgh, Scotland, in 1847.")
+USER_2 = ("api:/users/2", '{"id": 2, "name": "Sam Demo", "city": "Tokyo", "member_since": 2021}')
+AIRPLANE = ("invention-airplane", "Orville and Wilbur Wright made the first controlled flight in 1903.")
+FRANCE = ("capital-france", "Paris is the capital of France. The Eiffel Tower was completed in 1889.")
+USER_1 = ("api:/users/1", '{"id": 1, "name": "Alex Demo", "city": "Paris", "member_since": 2019}')
+TRACKING = ("api:/tracking/1001", '{"order_id": 1001, "current_city": "Paris", "status": "in transit"}')
+
+
+@pytest.mark.parametrize(
+    ("question", "answer", "items"),
+    [
+        ("How many moons does Venus have?", "Venus has no moons.", [VENUS, MERCURY]),  # Mercury's "no moons"
+        ("In what year was user 2 born?", "1847.", [USER_2, TELEPHONE]),  # Bell's birth year
+        ("Who made the first airplane flight across the Atlantic Ocean?", "Orville and Wilbur Wright.", [AIRPLANE]),
+    ],
+)
+def test_facts_from_evidence_about_another_subject_are_unanchored(question, answer, items):
+    assert unanchored_parts(question, answer, items) == [question.rstrip("?")]
+
+
+@pytest.mark.parametrize(
+    ("question", "answer", "items"),
+    [
+        ("How many moons does Mercury have?", "Mercury has no moons.", [VENUS, MERCURY]),
+        ("Which city does user 1 live in, and in what year was the Eiffel Tower in that city completed?",
+         "User 1 lives in Paris; the Eiffel Tower was completed in 1889.", [USER_1, FRANCE]),
+        ("According to its tracking, which city is order 1001 in right now?", "It is in Paris.", [TRACKING]),
+        ("Which river is that city on?", "The Seine.", [FRANCE]),  # no subject: not checked
+        ("What is the capital of France?", "Paris.", [FRANCE]),
+    ],
+)
+def test_facts_from_evidence_about_the_subject_are_anchored(question, answer, items):
+    assert unanchored_parts(question, answer, items) == []
+
+
+def test_any_one_subject_anchors_a_part():
+    """"English" isn't in a text that says "England"; "Edison" is, and anchors the part."""
+    bulb = ("invention-light-bulb", "In 1879 Thomas Edison demonstrated a bulb. Joseph Swan in England developed lamps too.")
+    question = "Which English inventor developed a lamp at the same time as Edison?"
+    assert unanchored_parts(question, "Joseph Swan.", [bulb]) == []
+
+
+def test_a_possessive_pronoun_scopes_a_superlative_to_the_text_subject():
+    """dev ho-rag-08: "Its deepest known point" is the Pacific's, though "in the Mariana Trench" follows."""
+    pacific = (
+        "The Pacific Ocean is the largest and deepest of Earth's oceans. Its deepest known point is the "
+        "Challenger Deep in the Mariana Trench, nearly 11 kilometres below sea level."
+    )
+    assert unsupported_superlatives("What is the deepest known point of the Pacific Ocean called?", [pacific]) == []

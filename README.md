@@ -41,12 +41,13 @@ ollama pull llama3.2:3b                 # if LLM_PROVIDER=ollama
 
 python -m evals.build_index --check     # embed corpus/ into .chroma (downloads the 90 MB embedding model once)
 python -m agent.main "Which city does user 3 live in, and which river is that city on?"
-pytest                                  # 190 unit tests, no LLM needed
+pytest                                  # 220 unit tests, no LLM needed
 python -m evals.run                     # deterministic eval suite; exits 1 on any failure
 python -m evals.run --suite all         # + LLM judge (hosted key: gates; local judge: advisory)
 JUDGE_PROVIDER=ollama JUDGE_MODEL=qwen2.5:7b \
   python -m evals.llm_judge --results eval-results.json   # judge saved answers with a local model
 python -m evals.run --dataset heldout    # cases never used for tuning (report only)
+python -m evals.run --dataset dev        # the first held-out set, now used for fixes
 ```
 
 On Linux CI, install CPU-only torch first to avoid the multi-GB CUDA build (see the workflow).
@@ -120,20 +121,26 @@ data, so the dataset can't demand an answer the sources don't support.
 
 ### Held-out set: `evals/heldout.jsonl`
 
-28 cases written after the agent was tuned, from the corpus and the mock API
-rather than from anything that failed during tuning, and never used to tune it:
+24 cases written before the fixes they could have shaped, and never used to tune
+the agent:
 
 | Category | Cases | Examples |
 |---|---|---|
-| `rag` | 10 | a superlative the corpus states (closest to the Sun, largest planet), two facts in one answer (Mars's moons), an answer that sits in an unexpected document (Galileo is in the telescope doc) |
-| `api` | 4 | a temperature with a unit, a weather condition, an order item, a carrier only the flaky tracking endpoint has |
-| `multi_tool` | 3 | an API record feeds a corpus search (order → item → inventor, tracking city → country) |
-| `unanswerable` | 11 | tempting wrong answers in the corpus (Mainz for Germany's capital, the Wright brothers for a transatlantic flight, Mercury's "no moons" for Venus), a user's member-since year for a birth year, a missing order, a city with no weather record, an order with no tracking |
+| `rag` | 10 | a stated ordinal superlative ("second-highest in Africa"), a possessive superlative ("Saturn's largest moon"), a duration, a direction, a name that sits next to a more famous one (Swan beside Edison, Watson beside Bell) |
+| `api` | 3 | an order status, a member-since year, a two-word weather condition |
+| `multi_tool` | 3 | user → city → that country's highest mountain, order → item → inventor, a temperature plus a corpus fact |
+| `unanswerable` | 8 | tempting wrong answers in the corpus (Hillary and Norgay for Kilimanjaro, Bell's 1847 for Galileo's birth year), a ring count the corpus never gives, a city with no weather record, an address the order record lacks, a population nobody states |
 
 CI runs them in their own job, beside the gate, and gives them their own report.
 They don't block a merge: their job is to show how far the golden 23/23 carries
 to questions nobody tuned for. The same unit tests check their key facts against
-the sources, and that no held-out question repeats a golden one.
+the sources, and that no question repeats one from another set.
+
+### Dev set: `evals/dev.jsonl`
+
+The first held-out set, 28 cases. Its misses were studied and fixed (see
+[Results](#results)), so it no longer measures anything unseen. CI still runs it
+beside the held-out set, so a later change that breaks one of those fixes shows up.
 
 ### Deterministic suite (the gate)
 
@@ -179,51 +186,54 @@ Output it can't parse is shown as `error`, never as a score. Read its numbers as
 trend between runs and as pointers to cases worth opening, not as proof of
 faithfulness. That's why it can't block a merge. On a CPU runner it also has a
 time budget: cases it doesn't reach in 35 minutes are listed as not scored. In the
-reported run it needed 23 minutes for the golden set and 12 for the held-out set.
+reported run it needed 12 minutes for the golden set and 20 for the held-out set.
 
 ### Results
 
-CI run [52454055747](https://github.com/mdemir3/eval-gated-agent/actions/runs/52454055747) on commit `14b692b` (pull request #2), which holds the
-same agent code, datasets and judge code as the commit that added these numbers:
-GitHub Actions, Linux x86_64 (CPU), `ollama:llama3.2:3b`, temperature 0, seed 42.
-Golden and held-out are reported separately because only the golden set gates.
+CI run [52584151796](https://github.com/mdemir3/eval-gated-agent/actions/runs/52584151796) on commit `8fcd2bd`: GitHub Actions, Linux x86_64 (CPU),
+`ollama:llama3.2:3b`, temperature 0, seed 42. The baseline is run
+[52580185469](https://github.com/mdemir3/eval-gated-agent/actions/runs/52580185469) on commit `fe64008`, which added the new held-out cases before any fix.
 
-| Check | Golden (gate) | Held-out (report only) |
+| Cases passing every check | Before the fixes | After |
 |---|---|---|
-| Output format | 23/23 | 28/28 |
-| Tool-call correctness | 23/23 | 26/28 |
-| Key facts | 15/15 | 14/17 |
-| Lexical groundedness | 15/15 | 16/17 |
-| Retrieval | 13/13 | 12/13 |
-| Refusal | 23/23 | 24/28 |
-| Limits | 23/23 | 28/28 |
-| **Cases passing every check** | **23/23** | **22/28** |
-| Local judge (`qwen2.5:7b`, advisory): mean faithfulness | 0.98 (15 answered) | 0.84 (19 answered) |
-| Local judge: mean answer relevancy | 0.87 | 0.76 |
-| Hosted judge (gate) | not run (no key) | not run |
+| Golden (the gate) | 23/23 | **23/23** |
+| Held-out (never used for tuning) | 20/24 | **23/24** |
+| Dev (the first held-out set) | 22/28 | **28/28** |
 
-The golden run took 12.1 minutes (103 LLM calls), the held-out run 16.0 minutes
-(108 LLM calls). Across the three CI runs on this pull request the held-out score
-was 23, 23 and 22 of 28; the case that moved, ho-api-02, answered "It is snowing in
-Oslo." where the eval wants the word "snow", and a verifier retry added a corpus
-search the case doesn't expect.
+The local judge (`qwen2.5:7b`, advisory) scored the run after the fixes at mean
+faithfulness 0.98 and relevancy 0.87 on the golden set (15 answered), and 0.88 and
+0.81 on the held-out set (16 answered). It gave the one wrong held-out answer,
+h2-rag-06, 1.00 on both, and gave three correct ones 0.00 on one metric, which is
+why it stays advisory.
 
-What the held-out set found, in that run:
+The dev set is where the fixes came from, so its 28/28 says the fixes work on the
+cases they were written for, nothing more. The held-out set is the honest number:
+three of its four misses were the same kind of mistake and the fixes caught them
+without being written for them.
 
-- **Wrong answers built from real evidence** (ho-none-07, -08, -11): "Venus has no
-  moons." (the corpus says it of Mercury), "1847." for user 2's birth year (Bell's,
-  from the telephone doc), and the Wright brothers for a transatlantic flight. Every
-  word is in some evidence item, so the lexical guards pass them. The judge's
-  faithfulness caught the first (0.00) and missed the other two.
-- **An unsupported name in a two-part answer** (ho-multi-02): "Telescope; Riley
-  Demo." The planner never searched the corpus for the second part. The judge gave
-  it faithfulness 0.00.
-- **A superlative guard false alarm** (ho-rag-08): "Its deepest known point is the
-  Challenger Deep" doesn't read as a stated superlative, so the guard refused a
-  correct answer.
+What changed:
 
-These are the next things to fix, but fixing them makes those cases part of the
-development set, so new held-out cases should come with the fix.
+- **Answers taken from evidence about another subject.** "Venus has no moons." (the
+  corpus says it of Mercury), "1847." for user 2's birth year (Bell's, from the
+  telephone doc), the Wright brothers for a transatlantic flight. Every word was in
+  some evidence item, so the groundedness guard passed them. A new subject guard
+  (see [Design notes](#design-notes)) now rejects them. On the held-out set it
+  caught Hillary and Norgay for Kilimanjaro, Bell's 1847 for Galileo's birth year,
+  and "Riley Demo" as the inventor of the light bulb.
+- **A part the plan never searched.** "Telescope; Riley Demo." answered the second
+  part from an API record. The subject guard rejects it, and the retry searches the
+  corpus for that part and finds Galileo.
+- **A superlative guard false alarm.** "Its deepest known point is the Challenger
+  Deep" now counts as a superlative about the Pacific.
+- **A grader false alarm.** The weather record says "snow" and "It is snowing in
+  Oslo." was graded as missing it. A one-word key fact now matches its plain
+  inflections.
+
+Still open: held-out h2-rag-06 ("Who received the first successful telephone
+call?") answers "Alexander Graham Bell." where the corpus says Bell called Thomas
+Watson. The words are right and the roles are swapped, which no lexical guard can
+see. Dev ho-api-02 has also needed a verifier retry in some runs that adds a corpus
+search the case doesn't expect; it passed in this one.
 
 | Limit per question (golden) | Bound | Most used (case) |
 |---|---|---|
@@ -247,8 +257,9 @@ runner: the same 23 golden cases have taken from 7.8 to 17.3 minutes. See
    job, which blocks the merge once the job is a required check. Its report goes
    in the job summary, titled "golden set (the gate)", and is uploaded with the raw
    `eval-results.json`.
-3. **Held-out set (report only)**: runs beside the gate with `--dataset heldout`.
-   Its report goes in its own job summary; a failing case never fails the job.
+3. **Held-out set (report only)** and **Dev set (report only)**: run beside the
+   gate with `--dataset heldout` and `--dataset dev`. Each report goes in its own
+   job summary; a failing case never fails the job.
 4. **LLM judge, local (golden)** and **(heldout)**: after both, each pulls
    `qwen2.5:7b` (cached) and scores the answers that set saved. Advisory, with a
    35-minute budget; the scores go in each job's summary.
@@ -298,6 +309,15 @@ These came out of measuring the agent rather than guessing:
   that question, says "highest mountain", but about Earth. So does the scope the
   source gives the superlative: capital-kenya names Africa, but its "highest" is
   "the highest mountain in Kenya", so it can't support an answer about Africa.
+- **An answer has to come from evidence about the question's subject.** The first
+  held-out set had three wrong answers whose every word was in the evidence:
+  "Venus has no moons." took Mercury's "It has no moons", "1847." for user 2's birth
+  year took Bell's. The subject guard reads each question part's subjects (its
+  names and numbers, and "user N" or "order N" as API records) and needs at least
+  one word the answer adds to be in an evidence item that mentions one of them.
+  Any one subject is enough, so "English inventor ... as Edison" is anchored by
+  Edison even though the text says "England". A part with no subject ("which
+  river is that city on?") isn't checked.
 - **Sources are chosen lexically, not taken from the model's citations.** The model
   cited things like `/api/v1/evidence?ids=[capital-canada]`, or documents it hadn't
   used. Sources are the evidence items that contain the answer's specific terms.
@@ -319,8 +339,9 @@ These came out of measuring the agent rather than guessing:
 - **The golden set was also the development set.** I tuned the prompts and guards
   while watching these cases. The few-shot examples use no golden data, but 23/23
   is a regression baseline, not a measure of how the agent generalises. The
-  28-case held-out set is the measure of that, reported separately; it's still
-  small, and written by the same person who tuned the agent.
+  24-case held-out set is the measure of that, reported separately. It's small,
+  and it was written by the same person who then wrote the fixes, so even though
+  the cases were committed first, they aren't fully independent of them.
 - **The guards are lexical heuristics.** The groundedness guard can't catch a wrong
   pairing of words that both appear in the evidence. The completeness guard detects
   parts with a regex on ", and which/what/who/in what …". The superlative guard
@@ -332,8 +353,10 @@ These came out of measuring the agent rather than guessing:
   It also demands an outright statement, so "second-highest in Africa, after
   Kilimanjaro" doesn't let Kilimanjaro through either. The guard was
   written after none-07 failed, so none-07 passing is not independent evidence
-  that it generalises.
-- **Most refusals rest on the drafter.** In the reported run, the 8 unanswerable
+  that it generalises. The subject guard only checks that the answer's words sit
+  next to the subject somewhere: "Mainz" for Germany's capital passes it, because
+  the printing-press text says "Mainz, Germany".
+- **Most refusals rest on the drafter.** In an earlier golden run, the 8 unanswerable
   cases went through 24 verifier passes. 16 were rejected because the drafter
   declared the evidence insufficient, 4 by the groundedness guard (invented
   numbers: none-02 twice, and none-08's "0 moons" and "4 moons" for Jupiter), 2 by
@@ -353,7 +376,7 @@ agent/        graph.py (nodes, routing, plan validation), state.py, prompts.py,
 tools/mcp_server/
               server.py (MCP server), rag.py (chunking, Chroma), mock_data.py (fake API)
 corpus/       21 short Markdown documents
-evals/        golden.jsonl, heldout.jsonl, deterministic.py, llm_judge.py, run.py, build_index.py
+evals/        golden.jsonl, heldout.jsonl, dev.jsonl, deterministic.py, llm_judge.py, run.py, build_index.py
 tests/        tools over MCP, graph routing (scripted LLM), guards, eval harness
 .github/workflows/evals.yml
 ```

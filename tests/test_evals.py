@@ -11,12 +11,14 @@ from agent.graph import MAX_GRAPH_STEPS, MAX_TOOL_CALLS
 from agent.state import FALLBACK_MESSAGE
 from evals.deterministic import (
     CHECKS,
+    DEV_PATH,
     HELDOUT_PATH,
     GoldenCase,
     argument_error,
     contains_phrase,
     evaluate_case,
     load_golden,
+    states_key_fact,
     summarize,
 )
 from evals.llm_judge import (
@@ -33,6 +35,7 @@ from tools.mcp_server.rag import load_corpus
 
 GOLDEN = load_golden()
 HELDOUT = load_golden(HELDOUT_PATH)
+DEV = load_golden(DEV_PATH)
 CORPUS = {doc_id: f"{title} {body}" for doc_id, title, body in load_corpus()}
 API_TEXT = json.dumps([mock_data.USERS, mock_data.ORDERS, mock_data.WEATHER, mock_data.TRACKING])
 
@@ -51,30 +54,37 @@ def test_golden_set_shape():
         assert case.answerable == bool(case.expected_key_facts)
 
 
-def test_heldout_set_shape():
-    ids = [c.id for c in HELDOUT]
-    assert len(HELDOUT) >= 20 and len(set(ids)) == len(ids)
-    assert all(i.startswith("ho-") for i in ids)
-    assert sum(not c.answerable for c in HELDOUT) >= 8 and sum(c.answerable for c in HELDOUT) >= 8
-    for case in HELDOUT:
+@pytest.mark.parametrize(("cases", "prefix"), [(HELDOUT, "h2-"), (DEV, "ho-")], ids=["heldout", "dev"])
+def test_heldout_and_dev_set_shape(cases, prefix):
+    ids = [c.id for c in cases]
+    assert len(cases) >= 20 and len(set(ids)) == len(ids)
+    assert all(i.startswith(prefix) for i in ids)
+    assert sum(not c.answerable for c in cases) >= 8 and sum(c.answerable for c in cases) >= 8
+    for case in cases:
         assert case.answerable == (case.category != "unanswerable")
         assert set(case.expected_tools) <= {"rag_search", "mock_api_get"}
         assert case.answerable == bool(case.expected_key_facts)
 
 
-def test_heldout_set_shares_no_case_or_question_with_golden():
-    """A held-out case that repeats a golden question measures nothing new."""
-    assert not {c.id for c in HELDOUT} & {c.id for c in GOLDEN}
-    golden_questions = {c.question.lower().strip(" ?") for c in GOLDEN}
-    assert not [c.id for c in HELDOUT if c.question.lower().strip(" ?") in golden_questions]
+def test_datasets_share_no_case_or_question():
+    """A held-out case that repeats a golden or dev question measures nothing new."""
+    sets = {"golden": GOLDEN, "heldout": HELDOUT, "dev": DEV}
+    seen_ids: dict[str, str] = {}
+    seen_questions: dict[str, str] = {}
+    for name, cases in sets.items():
+        for c in cases:
+            q = c.question.lower().strip(" ?")
+            assert c.id not in seen_ids, f"{c.id} in {name} and {seen_ids.get(c.id)}"
+            assert q not in seen_questions, f"{c.id} repeats a {seen_questions.get(q)} question"
+            seen_ids[c.id], seen_questions[q] = name, name
 
 
 def test_golden_doc_ids_exist():
-    for case in GOLDEN + HELDOUT:
+    for case in GOLDEN + HELDOUT + DEV:
         assert set(case.relevant_doc_ids) <= CORPUS.keys(), case.id
 
 
-@pytest.mark.parametrize("case", [c for c in GOLDEN + HELDOUT if c.answerable], ids=lambda c: c.id)
+@pytest.mark.parametrize("case", [c for c in GOLDEN + HELDOUT + DEV if c.answerable], ids=lambda c: c.id)
 def test_every_key_fact_is_in_the_corpus_or_api_data(case):
     """A key fact the sources don't contain would make the agent's correct
     behaviour (refusing to guess) fail the eval."""
@@ -323,3 +333,11 @@ def test_judge_report_says_what_was_not_scored():
     text = "\n".join(render_judge(report))
     assert "advisory" in text and "| rag-02 | error | error | no |" in text
     assert "1 case(s) could not be scored" in text and "3 answered case(s) were not scored" in text
+
+
+def test_a_one_word_key_fact_matches_its_inflections():
+    """dev ho-api-02: the record says "snow"; "It is snowing in Oslo" states it."""
+    assert states_key_fact("It is snowing in Oslo.", "snow")
+    assert states_key_fact("Oslo has snow.", "snow")
+    assert not states_key_fact("It is snowing in Oslo.", "rain")
+    assert not states_key_fact("The Challenger Depth.", "Challenger Deep")  # phrases stay exact

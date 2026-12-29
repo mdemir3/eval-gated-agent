@@ -31,10 +31,13 @@ from agent.state import FALLBACK_MESSAGE, MAX_RETRIES, AgentAnswer
 from tools.mcp_server.mock_data import MockAPIError, resolve_path, route_of
 
 GOLDEN_PATH = Path(__file__).with_name("golden.jsonl")
-# Cases written after the agent was tuned and never used to tune it. Not a gate:
-# CI reports them so the golden 23/23 can be read against unseen questions.
+# Cases written before any fix they could inform and never used to tune the agent.
+# Not a gate: CI reports them so the golden score can be read against unseen questions.
 HELDOUT_PATH = Path(__file__).with_name("heldout.jsonl")
-DATASETS = {"golden": GOLDEN_PATH, "heldout": HELDOUT_PATH}
+# The first held-out set. Its misses were studied and fixed, so it is a development
+# set now, reported beside the others but no longer a measure of generalisation.
+DEV_PATH = Path(__file__).with_name("dev.jsonl")
+DATASETS = {"golden": GOLDEN_PATH, "heldout": HELDOUT_PATH, "dev": DEV_PATH}
 
 CHECKS: dict[str, str] = {
     "format": "Output format (parses as AgentAnswer)",
@@ -107,6 +110,21 @@ def contains_phrase(haystack: str, phrase: str) -> bool:
     return f" {_fold(phrase)} " in f" {_fold(haystack)} "
 
 
+# A one-word key fact also matches its plain inflections: the weather record says
+# "snow", and "It is snowing in Oslo" is the right answer, not a missing fact.
+_INFLECTIONS = ("s", "es", "ed", "ing", "y")
+
+
+def states_key_fact(answer: str, fact: str) -> bool:
+    if contains_phrase(answer, fact):
+        return True
+    word = _fold(fact)
+    if not word.isalpha() or len(word) < 3:
+        return False
+    answer_words = set(_fold(answer).split())
+    return any(word + suffix in answer_words for suffix in _INFLECTIONS)
+
+
 # --- individual checks --------------------------------------------------------------
 
 
@@ -171,7 +189,7 @@ def check_tool_calls(case: GoldenCase, state: dict[str, Any]) -> CheckResult:
 def check_key_facts(case: GoldenCase, final: dict[str, Any]) -> CheckResult:
     if not case.answerable:
         return CheckResult("key_facts", None)
-    missing = [f for f in case.expected_key_facts if not contains_phrase(final.get("answer", ""), f)]
+    missing = [f for f in case.expected_key_facts if not states_key_fact(final.get("answer", ""), f)]
     return CheckResult("key_facts", not missing, f"missing {missing}" if missing else "")
 
 

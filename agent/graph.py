@@ -26,10 +26,12 @@ from agent.lexical import (
     COMMON_WORDS,
     answer_fact_terms,
     fact_seeking_parts,
+    part_subject_label,
     question_parts,
     salient_terms,
     stated_superlatives,
     tokens,
+    unanchored_parts,
     unsupported_superlatives,
     unsupported_terms,
 )
@@ -481,6 +483,15 @@ class AgentNodes:
             check = "lexical_guard"
             verdict = "FAIL"
             feedback = f"The answer uses terms that appear nowhere in the evidence: {', '.join(unsupported)}."
+        elif unanchored := unanchored_parts(question, draft, [(e["source_id"], e["text"]) for e in evidence]):
+            check = "subject_guard"
+            verdict = "FAIL"
+            missing = unanchored[0]
+            feedback = (
+                f'The answer to "{missing}" doesn\'t come from any evidence item about '
+                f"{part_subject_label(missing)}. Use only evidence about the question's own subject; "
+                "if none says it, set sufficient to false."
+            )
         elif superlatives := unsupported_superlatives(
             question, [e["text"] for e in evidence if e["source_id"] in sources]
         ):

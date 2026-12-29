@@ -137,10 +137,16 @@ jobs:
           if-no-files-found: warn
 
   heldout:
-    name: Held-out set (report only)
+    name: ${{ matrix.dataset == 'dev' && 'Dev set' || 'Held-out set' }} (report only)
     needs: tests
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # heldout: never used for tuning. dev: the first held-out set, whose misses
+        # were studied and fixed, so it tracks those fixes but measures nothing unseen.
+        dataset: [heldout, dev]
     env:
       LLM_PROVIDER: ollama
       LLM_MODEL: llama3.2:3b
@@ -182,27 +188,26 @@ jobs:
       - name: Build retrieval index
         run: python -m evals.build_index --check
 
-      # Questions written after tuning and never used for it. A failure here is a
-      # finding to look at, not a reason to block the merge.
-      - name: Run held-out set
+      # A failure here is a finding to look at, not a reason to block the merge.
+      - name: Run ${{ matrix.dataset }} set
         continue-on-error: true
         env:
           HF_HUB_OFFLINE: "1"
-        run: python -m evals.run --dataset heldout --report heldout-report.md --results heldout-results.json
+        run: python -m evals.run --dataset ${{ matrix.dataset }} --report ${{ matrix.dataset }}-report.md --results ${{ matrix.dataset }}-results.json
 
       - name: Publish report to job summary
         if: always()
         run: |
-          if [ -f heldout-report.md ]; then cat heldout-report.md >> "$GITHUB_STEP_SUMMARY"; else echo "No report was written." >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f ${{ matrix.dataset }}-report.md ]; then cat ${{ matrix.dataset }}-report.md >> "$GITHUB_STEP_SUMMARY"; else echo "No report was written." >> "$GITHUB_STEP_SUMMARY"; fi
 
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: heldout-results
+          name: ${{ matrix.dataset }}-results
           path: |
-            heldout-report.md
-            heldout-results.json
+            ${{ matrix.dataset }}-report.md
+            ${{ matrix.dataset }}-results.json
           if-no-files-found: warn
 
   judge:

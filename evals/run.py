@@ -4,6 +4,7 @@
     python -m evals.run --suite all             # + LLM judge (hosted key: gates; local: advisory)
     python -m evals.run --cases rag-01,none-03  # subset while iterating
     python -m evals.run --dataset heldout       # cases never used for tuning (not a gate)
+    python -m evals.run --dataset dev           # the first held-out set, now used for fixes
 
 Every case runs against a fresh MCP server process, so cases are independent
 (including the flaky endpoint's state). Writes eval-report.md and
@@ -32,6 +33,12 @@ from agent.mcp_client import MCPToolClient
 from agent.state import MAX_RETRIES
 from evals.deterministic import CHECKS, DATASETS, CaseResult, GoldenCase, evaluate_case, load_golden, summarize
 from evals.llm_judge import DEFAULT_THRESHOLD, JudgeReport, answered_items, render_judge, run_judge
+
+DATASET_TITLES = {
+    "golden": "golden set (the gate)",
+    "heldout": "heldout set (report only, never used for tuning)",
+    "dev": "dev set (report only; the first held-out set, now used to fix the agent)",
+}
 
 
 async def run_cases(cases: list[GoldenCase], llm: LangChainLLM) -> list[dict[str, Any]]:
@@ -106,7 +113,7 @@ def render_report(
     n_pass = sum(r.passed for r in results)
     answerable = sum(r.case.answerable for r in results)
     lines = [
-        "# Eval report: " + ("golden set (the gate)" if dataset == "golden" else f"{dataset} set (report only, never used for tuning)"),
+        "# Eval report: " + DATASET_TITLES.get(dataset, f"{dataset} set"),
         "",
         f"- **Run:** {dt.datetime.now(dt.timezone.utc):%Y-%m-%d %H:%M UTC} · commit `{_git_commit()}` · suite `{suite}`",
         f"- **Agent LLM:** `{llm.label}` (temperature {os.getenv('LLM_TEMPERATURE') or 0}, seed {os.getenv('LLM_SEED') or 42})",
