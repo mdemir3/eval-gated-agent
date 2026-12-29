@@ -11,6 +11,7 @@ from agent.graph import MAX_GRAPH_STEPS, MAX_TOOL_CALLS
 from agent.state import FALLBACK_MESSAGE
 from evals.deterministic import (
     CHECKS,
+    HELDOUT_PATH,
     GoldenCase,
     argument_error,
     contains_phrase,
@@ -23,6 +24,7 @@ from tools.mcp_server import mock_data
 from tools.mcp_server.rag import load_corpus
 
 GOLDEN = load_golden()
+HELDOUT = load_golden(HELDOUT_PATH)
 CORPUS = {doc_id: f"{title} {body}" for doc_id, title, body in load_corpus()}
 API_TEXT = json.dumps([mock_data.USERS, mock_data.ORDERS, mock_data.WEATHER, mock_data.TRACKING])
 
@@ -41,12 +43,30 @@ def test_golden_set_shape():
         assert case.answerable == bool(case.expected_key_facts)
 
 
+def test_heldout_set_shape():
+    ids = [c.id for c in HELDOUT]
+    assert len(HELDOUT) >= 8 and len(set(ids)) == len(ids)
+    assert all(i.startswith("ho-") for i in ids)
+    assert sum(not c.answerable for c in HELDOUT) >= 3 and sum(c.answerable for c in HELDOUT) >= 3
+    for case in HELDOUT:
+        assert case.answerable == (case.category != "unanswerable")
+        assert set(case.expected_tools) <= {"rag_search", "mock_api_get"}
+        assert case.answerable == bool(case.expected_key_facts)
+
+
+def test_heldout_set_shares_no_case_or_question_with_golden():
+    """A held-out case that repeats a golden question measures nothing new."""
+    assert not {c.id for c in HELDOUT} & {c.id for c in GOLDEN}
+    golden_questions = {c.question.lower().strip(" ?") for c in GOLDEN}
+    assert not [c.id for c in HELDOUT if c.question.lower().strip(" ?") in golden_questions]
+
+
 def test_golden_doc_ids_exist():
-    for case in GOLDEN:
+    for case in GOLDEN + HELDOUT:
         assert set(case.relevant_doc_ids) <= CORPUS.keys(), case.id
 
 
-@pytest.mark.parametrize("case", [c for c in GOLDEN if c.answerable], ids=lambda c: c.id)
+@pytest.mark.parametrize("case", [c for c in GOLDEN + HELDOUT if c.answerable], ids=lambda c: c.id)
 def test_every_key_fact_is_in_the_corpus_or_api_data(case):
     """A key fact the sources don't contain would make the agent's correct
     behaviour (refusing to guess) fail the eval."""

@@ -18,7 +18,10 @@ Superlative guard: a question asking for "the highest mountain on Mars" needs an
 evidence item the answer rests on that states the superlative outright ("is the
 highest", not "one of the largest" or "second-highest") and names the question's
 subject (Mars). Without it, "Olympus Mons" passes the groundedness guard because
-the name is in the evidence, though nothing says it is the highest mountain.
+the name is in the evidence, though nothing says it is the highest mountain. A
+superlative scoped to another place doesn't count either: "the highest mountain
+in Kenya" doesn't answer a question about the highest mountain in Africa, even
+when the same sentence goes on to name Africa.
 
 All are lexical, not semantic: they cannot tell "Paris is the capital of
 Japan" is wrong when both words occur in the evidence. That's the LLM
@@ -71,6 +74,10 @@ _HEDGED = re.compile(
     r"(?:\b(?:one|some|any|several|two|three|few) of the|\bamong the"
     r"|\b(?:second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)))[\s-]*$"
 )
+# The scope a superlative is stated in: "the highest mountain in Kenya", "the largest
+# planet in the Solar System". The clause ends at punctuation or a new clause.
+_CLAUSE_END = re.compile(r"[,;.:!?]|\s(?:and|but|after|before|while|which|who|whereas)\s")
+_SCOPE = re.compile(r"\b(?:in|on|of|within|across)\s+(?:the\s+)?((?:[A-Z][A-Za-z0-9']*\s*)+)")
 
 
 def fold(text: str) -> str:
@@ -144,10 +151,33 @@ def stated_superlatives(text: str) -> set[str]:
     }
 
 
+def _superlatives_in_scope(text: str, subject: set[str]) -> set[str]:
+    """Superlatives `text` states outright whose stated scope, if it names one,
+    includes a subject term: with subject {"africa"}, "the highest mountain in
+    Kenya" doesn't count, "the highest mountain in Africa" and "the highest
+    mountain" do. With no subject, any outright superlative counts."""
+    folded = fold(text)
+    lowered = folded.lower()
+    found: set[str] = set()
+    for m in re.finditer(r"[a-z]+", lowered):
+        word = m.group()
+        if word not in SUPERLATIVES or _HEDGED.search(lowered[: m.start()]):
+            continue
+        rest = folded[m.end():]
+        end = _CLAUSE_END.search(rest)
+        clause = rest[: end.start()] if end else rest
+        scope = {t.lower() for match in _SCOPE.finditer(clause) for t in salient_terms(match.group(1))}
+        if not scope or not subject or scope & subject:
+            found.add(word)
+    return found
+
+
 def unsupported_superlatives(question: str, source_texts: Sequence[str]) -> list[str]:
     """Superlatives the question asks for that no single source text both states
     outright (or by a synonym) and ties to the question part's subject: its names
-    and numbers, e.g. "Mars" in "What is the highest mountain on Mars?"."""
+    and numbers, e.g. "Mars" in "What is the highest mountain on Mars?". A
+    superlative scoped to something else ("highest mountain in Kenya") doesn't
+    tie to the subject, even if the source names it elsewhere."""
     missing: list[str] = []
     for part in question_parts(question):
         asked = stated_superlatives(part)
@@ -156,7 +186,7 @@ def unsupported_superlatives(question: str, source_texts: Sequence[str]) -> list
         # Lowercase the first letter: "How"/"Near" are capitalised only as sentence starters.
         subject = {t.lower() for t in salient_terms(part[:1].lower() + part[1:])}
         sources = [text for text in source_texts if subject <= tokens(text)]
-        stated = set().union(*(stated_superlatives(text) for text in sources)) if sources else set()
+        stated = set().union(*(_superlatives_in_scope(text, subject) for text in sources)) if sources else set()
         missing += [word for word in sorted(asked) if not SUPERLATIVES[word] & stated and word not in missing]
     return missing
 

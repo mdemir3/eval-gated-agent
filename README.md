@@ -40,9 +40,10 @@ ollama pull llama3.2:3b                 # if LLM_PROVIDER=ollama
 
 python -m evals.build_index --check     # embed corpus/ into .chroma (downloads the 90 MB embedding model once)
 python -m agent.main "Which city does user 3 live in, and which river is that city on?"
-pytest                                  # 148 unit tests, no LLM needed
+pytest                                  # 160 unit tests, no LLM needed
 python -m evals.run                     # deterministic eval suite; exits 1 on any failure
 python -m evals.run --suite all         # + LLM judge, if a hosted judge key is set
+python -m evals.run --dataset heldout    # cases never used for tuning (report only)
 ```
 
 On Linux CI, install CPU-only torch first to avoid the multi-GB CUDA build (see the workflow).
@@ -113,6 +114,19 @@ Verification: FAIL (retries: 2)
 Each case lists its expected key facts, relevant doc ids and expected tools. A unit
 test checks that every expected key fact actually appears in the corpus or the API
 data, so the dataset can't demand an answer the sources don't support.
+
+### Held-out set: `evals/heldout.jsonl`
+
+9 cases (5 answerable, 4 unanswerable) written after the agent was tuned, and
+never used to tune it: a closest-to-the-Sun superlative the corpus states, a
+temperature only the weather record holds, a capital the corpus never gives
+(with "Mainz, Germany" in the printing-press doc as a tempting wrong answer), a
+missing order, a superlative nothing states ("coldest planet") and a field the
+user record lacks. CI runs them after the gate with `--dataset heldout` and adds
+the report to the job summary. They don't block a merge: their job is to show how
+far the golden 23/23 carries to questions nobody tuned for. The same unit tests
+check their key facts against the sources, and that no held-out question repeats
+a golden one.
 
 ### Deterministic suite (the gate)
 
@@ -219,7 +233,9 @@ These came out of measuring the agent rather than guessing:
   "the highest/largest/… X", one evidence item the answer rests on must state that
   superlative outright (not "one of the …" or "second-…") and contain the
   question's names (Mars). The subject matters: geo-everest, the top search hit for
-  that question, says "highest mountain", but about Earth.
+  that question, says "highest mountain", but about Earth. So does the scope the
+  source gives the superlative: capital-kenya names Africa, but its "highest" is
+  "the highest mountain in Kenya", so it can't support an answer about Africa.
 - **Sources are chosen lexically, not taken from the model's citations.** The model
   cited things like `/api/v1/evidence?ids=[capital-canada]`, or documents it hadn't
   used. Sources are the evidence items that contain the answer's specific terms.
@@ -240,15 +256,18 @@ These came out of measuring the agent rather than guessing:
 
 - **The golden set was also the development set.** I tuned the prompts and guards
   while watching these cases. The few-shot examples use no golden data, but 23/23
-  is a regression baseline, not a measure of how the agent generalises.
+  is a regression baseline, not a measure of how the agent generalises. The held-out set is a small first step toward that measure.
 - **The guards are lexical heuristics.** The groundedness guard can't catch a wrong
   pairing of words that both appear in the evidence. The completeness guard detects
   parts with a regex on ", and which/what/who/in what …". The superlative guard
-  knows a fixed list of degree superlatives (not "first" or "most") and checks
-  words, not scope: capital-kenya calls Mount Kenya "the highest mountain in Kenya"
-  and names Africa, so "Mount Kenya" would pass it as Africa's highest mountain.
-  The guard was written after none-07 failed, so none-07 passing is not
-  independent evidence that it generalises.
+  knows a fixed list of degree superlatives (not "first" or "most"). Its scope
+  check reads only a prepositional phrase right after the superlative ("the
+  highest mountain in Kenya"), so it rejects Mount Kenya as Africa's highest
+  mountain, but a scope stated another way ("Kenya's highest mountain") isn't
+  checked. It also demands an outright statement, so "second-highest in Africa,
+  after Kilimanjaro" doesn't let Kilimanjaro through either. The guard was
+  written after none-07 failed, so none-07 passing is not independent evidence
+  that it generalises.
 - **Most refusals rest on the drafter.** In the reported run, the 8 unanswerable
   cases went through 24 verifier passes. 16 were rejected because the drafter
   declared the evidence insufficient, 4 by the groundedness guard (invented
@@ -268,7 +287,7 @@ agent/        graph.py (nodes, routing, plan validation), state.py, prompts.py,
 tools/mcp_server/
               server.py (MCP server), rag.py (chunking, Chroma), mock_data.py (fake API)
 corpus/       21 short Markdown documents
-evals/        golden.jsonl, deterministic.py, llm_judge.py, run.py, build_index.py
+evals/        golden.jsonl, heldout.jsonl, deterministic.py, llm_judge.py, run.py, build_index.py
 tests/        tools over MCP, graph routing (scripted LLM), guards, eval harness
 .github/workflows/evals.yml
 ```
