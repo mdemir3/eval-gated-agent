@@ -23,6 +23,17 @@ superlative scoped to another place doesn't count either: "the highest mountain
 in Kenya" doesn't answer a question about the highest mountain in Africa, even
 when the same sentence goes on to name Africa.
 
+Subject guard: the facts an answer adds have to come from an evidence item that
+mentions what the question is about. "How many moons does Venus have?" answered
+"Venus has no moons" passes the groundedness guard (every word is in the
+evidence) though the "no moons" is Mercury's; "In what year was user 2 born?"
+answered "1847" takes Bell's birth year. A question part's subjects are its
+names and numbers ("Venus", "Atlantic Ocean", "1610") and the API records it
+names ("user 2", "order 1001"). An item that mentions any one of them anchors
+the part; at least one word the answer adds, beyond the question's own words,
+has to be in an anchored item. Parts with no subject ("which river is that city
+on?") aren't checked.
+
 All are lexical, not semantic: they cannot tell "Paris is the capital of
 Japan" is wrong when both words occur in the evidence. That's the LLM
 verifier's job.
@@ -85,6 +96,10 @@ _SCOPE = re.compile(r"\b(?:in|on|of|within|across)\s+(?:the\s+)?((?:[A-Z][A-Za-z
 _POSSESSIVE_SCOPE = re.compile(
     r"\b([A-Z][A-Za-z0-9]*(?:\s+[A-Z][A-Za-z0-9]*)*)'s\s+(?:(?:two|three|four|five|six|seven|eight|nine|ten|\d+)\s+)?$"
 )
+# ... or by a possessive pronoun: "Its deepest known point is the Challenger Deep". The
+# pronoun points back to what the text is about, and a source only counts when it
+# names the question's subject, so the superlative is about that subject.
+_PRONOUN_SCOPE = re.compile(r"\b(?:its|their)\s+(?:(?:two|three|four|five|six|seven|eight|nine|ten|\d+)\s+)?$", re.IGNORECASE)
 
 
 def fold(text: str) -> str:
@@ -172,6 +187,9 @@ def _superlatives_in_scope(text: str, subject: set[str]) -> set[str]:
         word = m.group()
         if word not in SUPERLATIVES or _HEDGED.search(lowered[: m.start()]):
             continue
+        if _PRONOUN_SCOPE.search(folded[: m.start()]):
+            found.add(word)
+            continue
         rest = folded[m.end():]
         end = _CLAUSE_END.search(rest)
         clause = rest[: end.start()] if end else rest
@@ -215,3 +233,61 @@ def answer_fact_terms(answer: str, question: str, api_values: Sequence[str] = ()
             facts.append(value)
             covered |= value_tokens
     return facts
+
+
+# "user 2", "order 1001": API records a question part is about, matched by endpoint.
+_RECORD_REF = re.compile(r"\b(user|order)\s+(\d+)\b", re.IGNORECASE)
+_RECORD_ENDPOINTS = {"user": ("users",), "order": ("orders", "tracking")}
+_API_SOURCE = re.compile(r"^api:/(\w+)/(\d+)$")
+# Words an answer adds that say nothing about its subject ("It is called ...").
+_FILLER = frozenset("called named known located made become became been being s".split())
+# In "how many" parts, "no moons" or "zero" is the fact, not filler.
+_COUNT_PART = re.compile(r"\bhow\s+many\b", re.IGNORECASE)
+_NONE_WORDS = frozenset({"no", "none", "zero"})
+
+
+def _part_subjects(part: str) -> tuple[list[set[str]], set[tuple[str, str]]]:
+    """Named subjects of a question part (as token sets) and the API records it names."""
+    records = {(kind.lower(), num) for kind, num in _RECORD_REF.findall(part)}
+    rest = _RECORD_REF.sub(" ", part)
+    # Lowercase the first letter: "How"/"According" are capitalised only as sentence starters.
+    names = [tokens(ph) for ph in salient_phrases(rest[:1].lower() + rest[1:])]
+    return [n for n in names if n], records
+
+
+def _mentions(source_id: str, text: str, names: list[set[str]], records: set[tuple[str, str]]) -> bool:
+    if m := _API_SOURCE.match(source_id):
+        resource, num = m.groups()
+        if any(num == n and resource in _RECORD_ENDPOINTS[kind] for kind, n in records):
+            return True
+    text_tokens = tokens(text)
+    return any(name <= text_tokens for name in names)
+
+
+def unanchored_parts(question: str, answer: str, items: Sequence[tuple[str, str]]) -> list[str]:
+    """Question parts with a subject where nothing the answer adds comes from an
+    evidence item mentioning that subject. `items` are (source_id, text) pairs."""
+    added = tokens(answer) - tokens(question) - _FILLER
+    missing: list[str] = []
+    for part in question_parts(question):
+        names, records = _part_subjects(part)
+        if not names and not records:
+            continue
+        words = added - COMMON_WORDS
+        if _COUNT_PART.search(part):
+            words |= added & _NONE_WORDS
+        if not words:
+            continue
+        anchored = [text for source_id, text in items if _mentions(source_id, text, names, records)]
+        if not any(words & tokens(text) for text in anchored):
+            missing.append(part)
+    return missing
+
+
+def part_subject_label(part: str) -> str:
+    """The subjects of a question part, for verifier feedback: "Venus", "user 2"."""
+    names, records = _part_subjects(part)
+    labels = [f"{kind} {num}" for kind, num in sorted(records)]
+    rest = _RECORD_REF.sub(" ", part)
+    labels += salient_phrases(rest[:1].lower() + rest[1:])
+    return ", ".join(labels)
