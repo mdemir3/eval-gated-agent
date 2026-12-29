@@ -262,10 +262,13 @@ runner: the same 23 golden cases have taken from 7.8 to 17.3 minutes. See
    job summary; a failing case never fails the job.
 4. **LLM judge, local (golden)** and **(heldout)**: after both, each pulls
    `qwen2.5:7b` (cached) and scores the answers that set saved. Advisory, with a
-   35-minute budget; the scores go in each job's summary.
+   35-minute budget; the scores go in each job's summary. These two jobs run on
+   pushes to `main` and on manual runs (Actions, evals, Run workflow, which also
+   works on a PR's branch), but are skipped on pull requests: they add 15 to 20
+   minutes and can't block a merge.
 
-So each run shows three separate results: the golden gate, the held-out set, and
-the judge's scores for each.
+So a run on `main` shows three separate results: the golden gate, the held-out
+set, and the judge's scores for each. A pull request shows the first two.
 
 For a hosted judge in the gate, set the repository variables `JUDGE_PROVIDER`
 (`openai` or `anthropic`) and `JUDGE_MODEL`, and the matching repository secret,
