@@ -26,7 +26,7 @@ env:
   TORCH_VERSION: "2.15.0"
   OLLAMA_MODEL: llama3.2:3b
   # Local judge: a different model family from the agent's, so no model grades itself.
-  LOCAL_JUDGE_MODEL: qwen2.5:3b
+  LOCAL_JUDGE_MODEL: qwen2.5:7b
   HF_HUB_DISABLE_TELEMETRY: "1"
   DEEPEVAL_TELEMETRY_OPT_OUT: "YES"
 
