@@ -18,6 +18,7 @@ from evals.deterministic import (
     contains_phrase,
     evaluate_case,
     load_golden,
+    states_key_fact,
     summarize,
 )
 from evals.llm_judge import (
@@ -332,3 +333,11 @@ def test_judge_report_says_what_was_not_scored():
     text = "\n".join(render_judge(report))
     assert "advisory" in text and "| rag-02 | error | error | no |" in text
     assert "1 case(s) could not be scored" in text and "3 answered case(s) were not scored" in text
+
+
+def test_a_one_word_key_fact_matches_its_inflections():
+    """dev ho-api-02: the record says "snow"; "It is snowing in Oslo" states it."""
+    assert states_key_fact("It is snowing in Oslo.", "snow")
+    assert states_key_fact("Oslo has snow.", "snow")
+    assert not states_key_fact("It is snowing in Oslo.", "rain")
+    assert not states_key_fact("The Challenger Depth.", "Challenger Deep")  # phrases stay exact
