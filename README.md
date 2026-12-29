@@ -219,7 +219,9 @@ These came out of measuring the agent rather than guessing:
   "the highest/largest/… X", one evidence item the answer rests on must state that
   superlative outright (not "one of the …" or "second-…") and contain the
   question's names (Mars). The subject matters: geo-everest, the top search hit for
-  that question, says "highest mountain", but about Earth.
+  that question, says "highest mountain", but about Earth. So does the scope the
+  source gives the superlative: capital-kenya names Africa, but its "highest" is
+  "the highest mountain in Kenya", so it can't support an answer about Africa.
 - **Sources are chosen lexically, not taken from the model's citations.** The model
   cited things like `/api/v1/evidence?ids=[capital-canada]`, or documents it hadn't
   used. Sources are the evidence items that contain the answer's specific terms.
@@ -244,11 +246,14 @@ These came out of measuring the agent rather than guessing:
 - **The guards are lexical heuristics.** The groundedness guard can't catch a wrong
   pairing of words that both appear in the evidence. The completeness guard detects
   parts with a regex on ", and which/what/who/in what …". The superlative guard
-  knows a fixed list of degree superlatives (not "first" or "most") and checks
-  words, not scope: capital-kenya calls Mount Kenya "the highest mountain in Kenya"
-  and names Africa, so "Mount Kenya" would pass it as Africa's highest mountain.
-  The guard was written after none-07 failed, so none-07 passing is not
-  independent evidence that it generalises.
+  knows a fixed list of degree superlatives (not "first" or "most"). Its scope
+  check reads only a prepositional phrase right after the superlative ("the
+  highest mountain in Kenya"), so it rejects Mount Kenya as Africa's highest
+  mountain, but a scope stated another way ("Kenya's highest mountain") isn't
+  checked. It also demands an outright statement, so "second-highest in Africa,
+  after Kilimanjaro" doesn't let Kilimanjaro through either. The guard was
+  written after none-07 failed, so none-07 passing is not independent evidence
+  that it generalises.
 - **Most refusals rest on the drafter.** In the reported run, the 8 unanswerable
   cases went through 24 verifier passes. 16 were rejected because the drafter
   declared the evidence insufficient, 4 by the groundedness guard (invented

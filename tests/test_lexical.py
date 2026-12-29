@@ -173,6 +173,31 @@ def test_supported_or_unasked_superlatives_pass(question, sources):
     assert unsupported_superlatives(question, sources) == []
 
 
+KENYA = (
+    "Nairobi is the capital of Kenya. Kenya lies on the equator in East Africa. Mount Kenya is the "
+    "highest mountain in Kenya and the second-highest mountain in Africa, after Kilimanjaro."
+)
+FUJI = "Mount Fuji, at 3,776 metres, is the highest mountain in Japan."
+
+
+def test_superlative_scoped_to_another_place_is_unsupported():
+    """capital-kenya names Africa, but its "highest" is about Kenya and its Africa claim is "second-highest"."""
+    assert unsupported_superlatives("What is the highest mountain in Africa?", [KENYA]) == ["highest"]
+
+
+@pytest.mark.parametrize(
+    ("question", "sources"),
+    [
+        ("What is the highest mountain in Kenya?", [KENYA]),
+        ("What is the highest mountain in Japan?", [FUJI]),
+        ("What is the highest mountain?", [EVEREST_DOC]),  # no subject: any outright superlative counts
+        ("What are the four largest islands of Japan?", ["Japan's four largest islands are Honshu, Hokkaido, Kyushu and Shikoku."]),
+    ],
+)
+def test_superlative_in_the_subject_scope_passes(question, sources):
+    assert unsupported_superlatives(question, sources) == []
+
+
 def test_second_largest_does_not_answer_largest():
     assert unsupported_superlatives("Which planet is the largest in the Solar System?", [SATURN.split(". ")[0]]) == [
         "largest"
