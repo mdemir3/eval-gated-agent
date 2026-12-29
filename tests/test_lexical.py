@@ -28,6 +28,7 @@ EVIDENCE = (
         "They reached the summit in 1953.",
         "The summit is 8849 metres high.",  # digit grouping normalised
         "Everest is about 8,849 metres.",
+        "Its summit is about 8,849m above sea level.",  # unit written against the number
     ],
 )
 def test_grounded_answers_pass(answer):
@@ -72,6 +73,19 @@ def test_emails_and_urls_present_in_the_evidence_pass():
     evidence = '{"id": 7, "email": "help@demo.example", "site": "https://demo.example/help"}'
     answer = "You can write to help@demo.example or visit https://demo.example/help."
     assert unsupported_terms(answer, evidence) == []
+
+
+WEATHER_RECORD = '{"city": "Cairo", "condition": "clear", "temperature_c": 31}'
+
+
+@pytest.mark.parametrize("answer", ["It is 31°C in Cairo.", "It is 31 °C.", "31℃ and clear.", "31C"])
+def test_a_unit_against_a_grounded_number_passes(answer):
+    """held-out ho-api-01: "31°C" folded to the token "31C", which the record doesn't contain."""
+    assert unsupported_terms(answer, WEATHER_RECORD) == []
+
+
+def test_a_unit_does_not_hide_an_invented_number():
+    assert unsupported_terms("It is 32°C in Cairo.", WEATHER_RECORD) == ["32"]
 
 
 def test_accents_are_folded():

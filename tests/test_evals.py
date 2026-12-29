@@ -75,6 +75,18 @@ def test_every_key_fact_is_in_the_corpus_or_api_data(case):
         assert any(contains_phrase(text, fact) for text in sources), f"{case.id}: {fact!r}"
 
 
+@pytest.mark.parametrize(
+    ("text", "fact"),
+    [("It is 31°C in Cairo.", "31"), ("The summit is 8,849m high.", "8849"), ("In the 17th century.", "17")],
+)
+def test_key_facts_match_numbers_written_with_units(text, fact):
+    assert contains_phrase(text, fact)
+
+
+def test_a_unit_does_not_make_a_wrong_number_match():
+    assert not contains_phrase("It is 131°C.", "31")
+
+
 # --- each check can pass and fail ----------------------------------------------------------
 
 

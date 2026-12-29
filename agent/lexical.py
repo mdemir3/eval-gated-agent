@@ -53,6 +53,9 @@ _PART_SPLIT = re.compile(
     re.IGNORECASE,
 )
 _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}\b)")
+# A unit written against its number ("31°C" folds to "31C", "8,849m") is two tokens:
+# the number has to be in the evidence, the unit letter isn't a name.
+_NUMBER_UNIT = re.compile(r"(?<=\d)(?=[A-Za-z])")
 _ORDINAL = re.compile(r"\b(\d+)(?:st|nd|rd|th)\b", re.IGNORECASE)
 _EXPLANATION_PART = re.compile(r"(?:why|how)\b(?!\s+(?:many|much|far|long|tall|old|big|deep|high)\b)", re.IGNORECASE)
 _IDENTIFIER = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+|https?://[^\s,;)\]]+", re.IGNORECASE)
@@ -81,10 +84,12 @@ _SCOPE = re.compile(r"\b(?:in|on|of|within|across)\s+(?:the\s+)?((?:[A-Z][A-Za-z
 
 
 def fold(text: str) -> str:
-    """Strip accents, join digit groups (8,849 -> 8849), drop ordinal suffixes (17th -> 17)."""
+    """Strip accents, drop ordinal suffixes (17th -> 17), split units from numbers
+    (31°C -> 31 C) and join digit groups (8,849 -> 8849)."""
     text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
-    text = _THOUSANDS.sub("", text)
-    return _ORDINAL.sub(r"\1", text)
+    text = _ORDINAL.sub(r"\1", text)
+    text = _NUMBER_UNIT.sub(" ", text)
+    return _THOUSANDS.sub("", text)
 
 
 def tokens(text: str) -> set[str]:

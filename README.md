@@ -216,7 +216,10 @@ These came out of measuring the agent rather than guessing:
   and joining the answers fixed all six multi-part cases.
 - **Deterministic guards run before the LLM verifier.** A groundedness guard rejects
   answers containing names or numbers found in neither the evidence nor the
-  question. Emails and URLs are checked as whole strings: an invented
+  question. A unit written against its number ("31°C", "8,849m") is split off
+  first, so the number is checked and the unit letter isn't mistaken for a name:
+  held-out ho-api-01 failed its first draft because "31°C" became the token
+  "31C", which the weather record doesn't contain. Emails and URLs are checked as whole strings: an invented
   `riley.demo@example.com` is lowercase, and both "riley" and "demo" appear in user
   3's record, so a word-level check alone would let it through. A completeness
   guard rejects answers to an N-part question that state
