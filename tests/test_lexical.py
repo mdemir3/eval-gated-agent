@@ -206,10 +206,16 @@ def test_superlative_scoped_to_another_place_is_unsupported():
         ("What is the highest mountain in Japan?", [FUJI]),
         ("What is the highest mountain?", [EVEREST_DOC]),  # no subject: any outright superlative counts
         ("What are the four largest islands of Japan?", ["Japan's four largest islands are Honshu, Hokkaido, Kyushu and Shikoku."]),
+        ("What is the largest ocean on Earth?", ["Earth\u2019s largest ocean is the Pacific."]),  # curly apostrophe
     ],
 )
 def test_superlative_in_the_subject_scope_passes(question, sources):
     assert unsupported_superlatives(question, sources) == []
+
+
+def test_superlative_scoped_by_a_possessive_to_another_place_is_unsupported():
+    source = "Kenya's highest mountain is Mount Kenya, in East Africa."
+    assert unsupported_superlatives("What is the highest mountain in Africa?", [source]) == ["highest"]
 
 
 def test_second_largest_does_not_answer_largest():

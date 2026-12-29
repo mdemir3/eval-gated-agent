@@ -81,12 +81,16 @@ _HEDGED = re.compile(
 # planet in the Solar System". The clause ends at punctuation or a new clause.
 _CLAUSE_END = re.compile(r"[,;.:!?]|\s(?:and|but|after|before|while|which|who|whereas)\s")
 _SCOPE = re.compile(r"\b(?:in|on|of|within|across)\s+(?:the\s+)?((?:[A-Z][A-Za-z0-9']*\s*)+)")
+# ... or by a possessive right before it: "Kenya's highest mountain", "Japan's four largest islands".
+_POSSESSIVE_SCOPE = re.compile(
+    r"\b([A-Z][A-Za-z0-9]*(?:\s+[A-Z][A-Za-z0-9]*)*)'s\s+(?:(?:two|three|four|five|six|seven|eight|nine|ten|\d+)\s+)?$"
+)
 
 
 def fold(text: str) -> str:
-    """Strip accents, drop ordinal suffixes (17th -> 17), split units from numbers
+    """Strip accents (a curly apostrophe becomes '), drop ordinal suffixes (17th -> 17), split units from numbers
     (31°C -> 31 C) and join digit groups (8,849 -> 8849)."""
-    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    text = unicodedata.normalize("NFKD", text.replace("\u2019", "'")).encode("ascii", "ignore").decode()
     text = _ORDINAL.sub(r"\1", text)
     text = _NUMBER_UNIT.sub(" ", text)
     return _THOUSANDS.sub("", text)
@@ -159,7 +163,7 @@ def stated_superlatives(text: str) -> set[str]:
 def _superlatives_in_scope(text: str, subject: set[str]) -> set[str]:
     """Superlatives `text` states outright whose stated scope, if it names one,
     includes a subject term: with subject {"africa"}, "the highest mountain in
-    Kenya" doesn't count, "the highest mountain in Africa" and "the highest
+    Kenya" and "Kenya's highest mountain" don't count, "the highest mountain in Africa" and "the highest
     mountain" do. With no subject, any outright superlative counts."""
     folded = fold(text)
     lowered = folded.lower()
@@ -172,6 +176,8 @@ def _superlatives_in_scope(text: str, subject: set[str]) -> set[str]:
         end = _CLAUSE_END.search(rest)
         clause = rest[: end.start()] if end else rest
         scope = {t.lower() for match in _SCOPE.finditer(clause) for t in salient_terms(match.group(1))}
+        if owner := _POSSESSIVE_SCOPE.search(folded[: m.start()]):
+            scope |= {t.lower() for t in salient_terms(owner.group(1))}
         if not scope or not subject or scope & subject:
             found.add(word)
     return found

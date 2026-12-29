@@ -264,11 +264,12 @@ These came out of measuring the agent rather than guessing:
   pairing of words that both appear in the evidence. The completeness guard detects
   parts with a regex on ", and which/what/who/in what …". The superlative guard
   knows a fixed list of degree superlatives (not "first" or "most"). Its scope
-  check reads only a prepositional phrase right after the superlative ("the
+  check reads a prepositional phrase right after the superlative ("the
   highest mountain in Kenya"), so it rejects Mount Kenya as Africa's highest
-  mountain, but a scope stated another way ("Kenya's highest mountain") isn't
-  checked. It also demands an outright statement, so "second-highest in Africa,
-  after Kilimanjaro" doesn't let Kilimanjaro through either. The guard was
+  mountain, and it reads a possessive right before the superlative ("Kenya's
+  highest mountain") the same way. A scope stated any other way isn't checked.
+  It also demands an outright statement, so "second-highest in Africa, after
+  Kilimanjaro" doesn't let Kilimanjaro through either. The guard was
   written after none-07 failed, so none-07 passing is not independent evidence
   that it generalises.
 - **Most refusals rest on the drafter.** In the reported run, the 8 unanswerable
