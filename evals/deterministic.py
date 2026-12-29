@@ -31,10 +31,13 @@ from agent.state import FALLBACK_MESSAGE, MAX_RETRIES, AgentAnswer
 from tools.mcp_server.mock_data import MockAPIError, resolve_path, route_of
 
 GOLDEN_PATH = Path(__file__).with_name("golden.jsonl")
-# Cases written after the agent was tuned and never used to tune it. Not a gate:
-# CI reports them so the golden 23/23 can be read against unseen questions.
+# Cases written before any fix they could inform and never used to tune the agent.
+# Not a gate: CI reports them so the golden score can be read against unseen questions.
 HELDOUT_PATH = Path(__file__).with_name("heldout.jsonl")
-DATASETS = {"golden": GOLDEN_PATH, "heldout": HELDOUT_PATH}
+# The first held-out set. Its misses were studied and fixed, so it is a development
+# set now, reported beside the others but no longer a measure of generalisation.
+DEV_PATH = Path(__file__).with_name("dev.jsonl")
+DATASETS = {"golden": GOLDEN_PATH, "heldout": HELDOUT_PATH, "dev": DEV_PATH}
 
 CHECKS: dict[str, str] = {
     "format": "Output format (parses as AgentAnswer)",
