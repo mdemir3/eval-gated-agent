@@ -1,7 +1,7 @@
 """Eval runner.
 
     python -m evals.run --suite deterministic   # gates CI; exits 1 on any failure
-    python -m evals.run --suite all             # + LLM-judge when a hosted key is set
+    python -m evals.run --suite all             # + LLM judge (hosted key: gates; local: advisory)
     python -m evals.run --cases rag-01,none-03  # subset while iterating
     python -m evals.run --dataset heldout       # cases never used for tuning (not a gate)
 
@@ -31,7 +31,7 @@ from agent.llm import LangChainLLM, LLMConfigError
 from agent.mcp_client import MCPToolClient
 from agent.state import MAX_RETRIES
 from evals.deterministic import CHECKS, DATASETS, CaseResult, GoldenCase, evaluate_case, load_golden, summarize
-from evals.llm_judge import DEFAULT_THRESHOLD, JudgeReport, run_judge
+from evals.llm_judge import DEFAULT_THRESHOLD, JudgeReport, answered_items, render_judge, run_judge
 
 
 async def run_cases(cases: list[GoldenCase], llm: LangChainLLM) -> list[dict[str, Any]]:
@@ -142,27 +142,7 @@ def render_report(
         "## LLM-judge suite",
         "",
     ]
-    if judge is None:
-        lines.append("Not requested (`--suite deterministic`).")
-    elif not judge.ran:
-        lines.append(judge.status)
-    else:
-        lines += [
-            f"Judge `{judge.judge_model}`, threshold {judge.threshold}. "
-            f"**{'PASS' if judge.passed else 'FAIL'}**",
-            "",
-            "| Case | Faithfulness | Answer relevancy | Pass |",
-            "|---|---|---|---|",
-        ]
-        for jr in judge.results:
-            f = "error" if jr.error else f"{jr.faithfulness:.2f}"
-            a = "error" if jr.error else f"{jr.answer_relevancy:.2f}"
-            lines.append(f"| {jr.case_id} | {f} | {a} | {'yes' if jr.passed else 'no'} |")
-        scored = [jr for jr in judge.results if not jr.error]
-        if scored:
-            mean_f = sum(jr.faithfulness for jr in scored) / len(scored)
-            mean_a = sum(jr.answer_relevancy for jr in scored) / len(scored)
-            lines += ["", f"Mean faithfulness {mean_f:.2f}, mean answer relevancy {mean_a:.2f} over {len(scored)} answered case(s)."]
+    lines += render_judge(judge)
 
     lines += [
         "",
@@ -229,8 +209,7 @@ def main(argv: list[str] | None = None) -> int:
     judge = None
     if args.suite == "all":
         threshold = args.judge_threshold or float(os.getenv("JUDGE_THRESHOLD") or DEFAULT_THRESHOLD)
-        answered = [(r["result"].case.id, r["state"]) for r in runs if r["state"].get("final", {}).get("status") == "answered"]
-        judge = run_judge(answered, threshold)
+        judge = run_judge(answered_items([(r["result"].case.id, r["state"]) for r in runs]), threshold)
         print(judge.status if not judge.ran else f"LLM-judge: {judge.status}, {'PASS' if judge.passed else 'FAIL'}")
 
     report = render_report(runs, judge, llm, args.suite, wall, args.dataset)
@@ -240,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
            for r in runs]
     Path(args.results).write_text(json.dumps(raw, indent=2, default=str, ensure_ascii=False), encoding="utf-8")
 
-    all_pass = all(r["result"].passed for r in runs) and (judge is None or judge.passed)
+    all_pass = all(r["result"].passed for r in runs) and (judge is None or judge.gate_passed)
     n_pass = sum(r["result"].passed for r in runs)
     print(f"\nDeterministic: {n_pass}/{len(runs)} cases passed. Report: {args.report}")
     return 0 if all_pass else 1

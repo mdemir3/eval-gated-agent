@@ -19,7 +19,15 @@ from evals.deterministic import (
     load_golden,
     summarize,
 )
-from evals.llm_judge import NOT_RUN_NO_KEY, run_judge
+from evals.llm_judge import (
+    NOT_RUN_NO_KEY,
+    JudgeCaseResult,
+    JudgeReport,
+    answered_items,
+    judge_availability,
+    render_judge,
+    run_judge,
+)
 from tools.mcp_server import mock_data
 from tools.mcp_server.rag import load_corpus
 
@@ -260,3 +268,58 @@ def test_judge_does_not_run_without_a_key(monkeypatch, env):
     assert not report.ran
     assert report.status == NOT_RUN_NO_KEY
     assert report.results == [] and report.passed
+
+
+JUDGE_VARS = ("LLM_PROVIDER", "LLM_MODEL", "JUDGE_PROVIDER", "JUDGE_MODEL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY")
+
+
+@pytest.mark.parametrize(
+    "env, why",
+    [
+        ({"LLM_PROVIDER": "ollama", "LLM_MODEL": "llama3.2:3b", "JUDGE_PROVIDER": "ollama"}, "needs JUDGE_MODEL"),
+        ({"LLM_PROVIDER": "ollama", "LLM_MODEL": "llama3.2:3b", "JUDGE_PROVIDER": "ollama",
+          "JUDGE_MODEL": "llama3.2:3b"}, "agent's own model"),
+    ],
+)
+def test_a_local_judge_never_grades_with_the_agents_own_model(monkeypatch, env, why):
+    for var in JUDGE_VARS:
+        monkeypatch.delenv(var, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    available, reason = judge_availability()
+    assert not available and why in reason
+
+
+def test_a_local_judge_with_its_own_model_can_run(monkeypatch):
+    for var in JUDGE_VARS:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("LLM_MODEL", "llama3.2:3b")
+    monkeypatch.setenv("JUDGE_PROVIDER", "ollama")
+    monkeypatch.setenv("JUDGE_MODEL", "qwen2.5:3b")
+    assert judge_availability() == (True, "")
+
+
+def test_an_advisory_judge_never_fails_the_gate():
+    failing = [JudgeCaseResult("rag-01", faithfulness=0.2, answer_relevancy=0.9, passed=False)]
+    local = JudgeReport(ran=True, status="ran", threshold=0.7, advisory=True, results=failing)
+    hosted = JudgeReport(ran=True, status="ran", threshold=0.7, advisory=False, results=failing)
+    assert not local.passed and local.gate_passed
+    assert not hosted.passed and not hosted.gate_passed
+
+
+def test_judge_scores_only_answered_cases():
+    refused = {"question": "q", "final": {"status": "fallback", "answer": "x"}}
+    crashed: dict = {}
+    items = answered_items([("rag-01", good_state()), ("none-01", refused), ("x", crashed)])
+    assert [case_id for case_id, _ in items] == ["rag-01"]
+
+
+def test_judge_report_says_what_was_not_scored():
+    report = JudgeReport(ran=True, status="ran", threshold=0.7, judge_model="ollama:qwen2.5:3b", advisory=True,
+                         results=[JudgeCaseResult("rag-01", faithfulness=0.9, answer_relevancy=0.8, passed=True),
+                                  JudgeCaseResult("rag-02", error="ValueError: bad json")],
+                         skipped=3)
+    text = "\n".join(render_judge(report))
+    assert "advisory" in text and "| rag-02 | error | error | no |" in text
+    assert "1 case(s) could not be scored" in text and "3 answered case(s) were not scored" in text

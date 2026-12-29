@@ -10,8 +10,9 @@ bounded retry loop and a **Fallback** that refuses rather than guesses. Its tool
 (`rag_search` over a local ChromaDB corpus and `mock_api_get` over a deterministic
 fake REST API) are served over **MCP** from a separate process. A 23-case golden
 dataset is scored by a **deterministic suite** (no LLM, no key) that blocks merges,
-and an optional **LLM-judge suite** (DeepEval) that runs only when a hosted judge
-key is configured.
+and an **LLM-judge suite** (DeepEval). In CI the judge is a small local model that
+scores every run without a key and never blocks; a hosted judge joins the gate
+when its key is configured.
 
 Everything runs locally with Ollama. No API key is needed for the agent, the tests
 or the gate.
@@ -40,9 +41,11 @@ ollama pull llama3.2:3b                 # if LLM_PROVIDER=ollama
 
 python -m evals.build_index --check     # embed corpus/ into .chroma (downloads the 90 MB embedding model once)
 python -m agent.main "Which city does user 3 live in, and which river is that city on?"
-pytest                                  # 160 unit tests, no LLM needed
+pytest                                  # 190 unit tests, no LLM needed
 python -m evals.run                     # deterministic eval suite; exits 1 on any failure
-python -m evals.run --suite all         # + LLM judge, if a hosted judge key is set
+python -m evals.run --suite all         # + LLM judge (hosted key: gates; local judge: advisory)
+JUDGE_PROVIDER=ollama JUDGE_MODEL=qwen2.5:3b \
+  python -m evals.llm_judge --results eval-results.json   # judge saved answers with a local model
 python -m evals.run --dataset heldout    # cases never used for tuning (report only)
 ```
 
@@ -57,7 +60,7 @@ On macOS, keep the virtualenv outside iCloud- or Dropbox-synced folders.
 | `LLM_MODEL` | model for that provider, e.g. `llama3.2:3b` (required; no default in code) |
 | `LLM_TEMPERATURE`, `LLM_SEED` | default `0` and `42` |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_BASE_URL` | provider credentials / URL |
-| `JUDGE_PROVIDER`, `JUDGE_MODEL`, `JUDGE_THRESHOLD` | optional judge; provider/model fall back to `LLM_*`, threshold defaults to `0.7` |
+| `JUDGE_PROVIDER`, `JUDGE_MODEL`, `JUDGE_THRESHOLD` | optional judge. A hosted provider and its model fall back to `LLM_*`; `ollama` must be set explicitly, with a `JUDGE_MODEL` other than `LLM_MODEL`. Threshold defaults to `0.7` |
 | `CHROMA_DIR` | index location, default `.chroma` |
 
 The tool server subprocess gets only the SDK's safe default environment plus a few
@@ -145,13 +148,27 @@ semantic faithfulness. Semantic faithfulness is the judge suite's job. The eval
 normalises text with its own code rather than importing the agent's guard, so a bug
 in the agent can't make its own eval pass.
 
-### LLM-judge suite (optional)
+### LLM-judge suite
 
 DeepEval `FaithfulnessMetric` and `AnswerRelevancyMetric` on answered cases,
-threshold `0.7`. It runs only when the judge provider is `openai` or `anthropic` and
-its key is set. Otherwise the report says **`LLM-judge: not run (no key)`** and the
-suite scores nothing. A local model is deliberately not accepted as a judge, because
-a 3B model grading itself isn't evidence.
+threshold `0.7`. Which judge runs decides what its scores are allowed to do:
+
+| Judge | Set with | Effect |
+|---|---|---|
+| Hosted | `JUDGE_PROVIDER=openai` or `anthropic`, `JUDGE_MODEL`, and the key in `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` | part of the gate: a case below the threshold fails `--suite all` |
+| Local | `JUDGE_PROVIDER=ollama` and a `JUDGE_MODEL` that isn't `LLM_MODEL` | advisory: scores go in the report, the exit code ignores them |
+| Neither | | **`LLM-judge: not run (no key)`**, no scores |
+
+The local judge has to be a different model from the agent, so a model never
+grades its own answers; the code refuses `JUDGE_MODEL` equal to `LLM_MODEL`. CI
+uses `qwen2.5:3b` (Alibaba's Qwen family) against the agent's `llama3.2:3b`
+(Meta's Llama), and scores the answers the eval jobs saved, so the agent isn't run
+twice. The tradeoff: a 3B judge is a weak, noisy grader. It misreads instructions,
+sometimes returns output that doesn't parse (reported as `error`, never as a
+score), and shares the blind spots of small models. Read its numbers as a trend
+between runs and as pointers to cases worth opening, not as proof of faithfulness.
+That's why it can't block a merge. On a CPU runner it also has a time budget: cases
+it doesn't reach in 35 minutes are listed as not scored.
 
 ### Results
 
