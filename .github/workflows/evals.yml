@@ -114,10 +114,20 @@ jobs:
           HF_HUB_OFFLINE: "1"
         run: python -m evals.run --suite all
 
+      # Questions written after tuning and never used for it. Reported, not gated:
+      # a failure here is a finding to look at, not a reason to block the merge.
+      - name: Run held-out set (report only)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          HF_HUB_OFFLINE: "1"
+        run: python -m evals.run --dataset heldout --report heldout-report.md --results heldout-results.json
+
       - name: Publish report to job summary
         if: always()
         run: |
           if [ -f eval-report.md ]; then cat eval-report.md >> "$GITHUB_STEP_SUMMARY"; else echo "No report was written." >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f heldout-report.md ]; then printf '\n---\n\n' >> "$GITHUB_STEP_SUMMARY"; cat heldout-report.md >> "$GITHUB_STEP_SUMMARY"; fi
 
       - name: Upload report
         if: always()
@@ -127,4 +137,6 @@ jobs:
           path: |
             eval-report.md
             eval-results.json
+            heldout-report.md
+            heldout-results.json
           if-no-files-found: warn

@@ -3,6 +3,7 @@
     python -m evals.run --suite deterministic   # gates CI; exits 1 on any failure
     python -m evals.run --suite all             # + LLM-judge when a hosted key is set
     python -m evals.run --cases rag-01,none-03  # subset while iterating
+    python -m evals.run --dataset heldout       # cases never used for tuning (not a gate)
 
 Every case runs against a fresh MCP server process, so cases are independent
 (including the flaky endpoint's state). Writes eval-report.md and
@@ -29,7 +30,7 @@ from agent.graph import MAX_GRAPH_STEPS, MAX_TOOL_CALLS, graph_steps, max_llm_ca
 from agent.llm import LangChainLLM, LLMConfigError
 from agent.mcp_client import MCPToolClient
 from agent.state import MAX_RETRIES
-from evals.deterministic import CHECKS, CaseResult, GoldenCase, evaluate_case, load_golden, summarize
+from evals.deterministic import CHECKS, DATASETS, CaseResult, GoldenCase, evaluate_case, load_golden, summarize
 from evals.llm_judge import DEFAULT_THRESHOLD, JudgeReport, run_judge
 
 
@@ -97,13 +98,15 @@ def render_limits(runs: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
-def render_report(runs: list[dict[str, Any]], judge: JudgeReport | None, llm: LangChainLLM, suite: str, wall: float) -> str:
+def render_report(
+    runs: list[dict[str, Any]], judge: JudgeReport | None, llm: LangChainLLM, suite: str, wall: float, dataset: str = "golden"
+) -> str:
     results: list[CaseResult] = [r["result"] for r in runs]
     summary = summarize(results)
     n_pass = sum(r.passed for r in results)
     answerable = sum(r.case.answerable for r in results)
     lines = [
-        "# Eval report",
+        "# Eval report" + ("" if dataset == "golden" else f" ({dataset} set)"),
         "",
         f"- **Run:** {dt.datetime.now(dt.timezone.utc):%Y-%m-%d %H:%M UTC} · commit `{_git_commit()}` · suite `{suite}`",
         f"- **Agent LLM:** `{llm.label}` (temperature {os.getenv('LLM_TEMPERATURE') or 0}, seed {os.getenv('LLM_SEED') or 42})",
@@ -197,6 +200,7 @@ def render_report(runs: list[dict[str, Any]], judge: JudgeReport | None, llm: La
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the eval suites against the golden dataset.")
     parser.add_argument("--suite", choices=["deterministic", "all"], default="deterministic")
+    parser.add_argument("--dataset", choices=sorted(DATASETS), default="golden")
     parser.add_argument("--cases", help="comma-separated case ids (default: all)")
     parser.add_argument("--report", default="eval-report.md")
     parser.add_argument("--results", default="eval-results.json")
@@ -204,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     load_dotenv()
-    cases = load_golden()
+    cases = load_golden(DATASETS[args.dataset])
     if args.cases:
         wanted = set(args.cases.split(","))
         cases = [c for c in cases if c.id in wanted]
@@ -217,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
 
-    print(f"Running {len(cases)} golden cases with {llm.label} ...", flush=True)
+    print(f"Running {len(cases)} {args.dataset} cases with {llm.label} ...", flush=True)
     started = time.perf_counter()
     runs = asyncio.run(run_cases(cases, llm))
     wall = time.perf_counter() - started
@@ -229,7 +233,7 @@ def main(argv: list[str] | None = None) -> int:
         judge = run_judge(answered, threshold)
         print(judge.status if not judge.ran else f"LLM-judge: {judge.status}, {'PASS' if judge.passed else 'FAIL'}")
 
-    report = render_report(runs, judge, llm, args.suite, wall)
+    report = render_report(runs, judge, llm, args.suite, wall, args.dataset)
     Path(args.report).write_text(report, encoding="utf-8")
     raw = [{"case": r["result"].case.id, "passed": r["result"].passed, "seconds": round(r["seconds"], 2),
             "checks": [c.__dict__ for c in r["result"].checks], "error": r["result"].error, "state": r["state"]}
