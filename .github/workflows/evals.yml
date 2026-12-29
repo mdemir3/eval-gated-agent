@@ -51,7 +51,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Cache embedding model
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/huggingface
           key: hf-all-MiniLM-L6-v2-v1
@@ -95,13 +95,13 @@ jobs:
           pip install -r requirements.txt
 
       - name: Cache embedding model
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/huggingface
           key: hf-all-MiniLM-L6-v2-v1
 
       - name: Cache Ollama model
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.ollama/models
           key: ollama-${{ env.OLLAMA_MODEL }}-v1
@@ -168,13 +168,13 @@ jobs:
           pip install -r requirements.txt
 
       - name: Cache embedding model
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/huggingface
           key: hf-all-MiniLM-L6-v2-v1
 
       - name: Cache Ollama model
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.ollama/models
           key: ollama-${{ env.OLLAMA_MODEL }}-v1
@@ -251,7 +251,7 @@ jobs:
 
       - name: Cache judge model
         if: steps.answers.outcome == 'success'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.ollama/models
           key: ollama-${{ env.LOCAL_JUDGE_MODEL }}-v1
