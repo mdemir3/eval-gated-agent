@@ -120,16 +120,20 @@ data, so the dataset can't demand an answer the sources don't support.
 
 ### Held-out set: `evals/heldout.jsonl`
 
-9 cases (5 answerable, 4 unanswerable) written after the agent was tuned, and
-never used to tune it: a closest-to-the-Sun superlative the corpus states, a
-temperature only the weather record holds, a capital the corpus never gives
-(with "Mainz, Germany" in the printing-press doc as a tempting wrong answer), a
-missing order, a superlative nothing states ("coldest planet") and a field the
-user record lacks. CI runs them after the gate with `--dataset heldout` and adds
-the report to the job summary. They don't block a merge: their job is to show how
-far the golden 23/23 carries to questions nobody tuned for. The same unit tests
-check their key facts against the sources, and that no held-out question repeats
-a golden one.
+28 cases written after the agent was tuned, from the corpus and the mock API
+rather than from anything that failed during tuning, and never used to tune it:
+
+| Category | Cases | Examples |
+|---|---|---|
+| `rag` | 10 | a superlative the corpus states (closest to the Sun, largest planet), two facts in one answer (Mars's moons), an answer that sits in an unexpected document (Galileo is in the telescope doc) |
+| `api` | 4 | a temperature with a unit, a weather condition, an order item, a carrier only the flaky tracking endpoint has |
+| `multi_tool` | 3 | an API record feeds a corpus search (order → item → inventor, tracking city → country) |
+| `unanswerable` | 11 | tempting wrong answers in the corpus (Mainz for Germany's capital, the Wright brothers for a transatlantic flight, Mercury's "no moons" for Venus), a user's member-since year for a birth year, a missing order, a city with no weather record, an order with no tracking |
+
+CI runs them in their own job, beside the gate, and gives them their own report.
+They don't block a merge: their job is to show how far the golden 23/23 carries
+to questions nobody tuned for. The same unit tests check their key facts against
+the sources, and that no held-out question repeats a golden one.
 
 ### Deterministic suite (the gate)
 
@@ -210,13 +214,23 @@ before reading much into the 100%.
 ### CI: `.github/workflows/evals.yml`
 
 1. **Unit tests**: CPU-only torch, build the index, `pytest`.
-2. **Eval suites**: install Ollama, pull `llama3.2:3b` (cached), `python -m evals.run --suite all`.
-   A non-zero exit fails the job, which blocks the merge once the job is a required check.
-   `eval-report.md` is appended to the job summary and uploaded with the raw
+2. **Eval suites** (the gate): install Ollama, pull `llama3.2:3b` (cached),
+   `python -m evals.run --suite all` on the golden set. A non-zero exit fails the
+   job, which blocks the merge once the job is a required check. Its report goes
+   in the job summary, titled "golden set (the gate)", and is uploaded with the raw
    `eval-results.json`.
+3. **Held-out set (report only)**: runs beside the gate with `--dataset heldout`.
+   Its report goes in its own job summary; a failing case never fails the job.
+4. **LLM judge, local (golden)** and **(heldout)**: after both, each pulls
+   `qwen2.5:3b` (cached) and scores the answers that set saved. Advisory, with a
+   35-minute budget; the scores go in each job's summary.
 
-To enable the judge, set repository variables `JUDGE_PROVIDER` / `JUDGE_MODEL` and
-the matching secret (`OPENAI_API_KEY` or `ANTHROPIC_API_KEY`).
+So each run shows three separate results: the golden gate, the held-out set, and
+the judge's scores for each.
+
+For a hosted judge in the gate, set the repository variables `JUDGE_PROVIDER`
+(`openai` or `anthropic`) and `JUDGE_MODEL`, and the matching repository secret,
+`OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. The local judge jobs keep running either way.
 
 ## Design notes
 
@@ -276,7 +290,9 @@ These came out of measuring the agent rather than guessing:
 
 - **The golden set was also the development set.** I tuned the prompts and guards
   while watching these cases. The few-shot examples use no golden data, but 23/23
-  is a regression baseline, not a measure of how the agent generalises. The held-out set is a small first step toward that measure.
+  is a regression baseline, not a measure of how the agent generalises. The
+  28-case held-out set is the measure of that, reported separately; it's still
+  small, and written by the same person who tuned the agent.
 - **The guards are lexical heuristics.** The groundedness guard can't catch a wrong
   pairing of words that both appear in the evidence. The completeness guard detects
   parts with a regex on ", and which/what/who/in what …". The superlative guard

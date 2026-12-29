@@ -106,7 +106,7 @@ def render_report(
     n_pass = sum(r.passed for r in results)
     answerable = sum(r.case.answerable for r in results)
     lines = [
-        "# Eval report" + ("" if dataset == "golden" else f" ({dataset} set)"),
+        "# Eval report: " + ("golden set (the gate)" if dataset == "golden" else f"{dataset} set (report only, never used for tuning)"),
         "",
         f"- **Run:** {dt.datetime.now(dt.timezone.utc):%Y-%m-%d %H:%M UTC} · commit `{_git_commit()}` · suite `{suite}`",
         f"- **Agent LLM:** `{llm.label}` (temperature {os.getenv('LLM_TEMPERATURE') or 0}, seed {os.getenv('LLM_SEED') or 42})",
