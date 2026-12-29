@@ -20,4 +20,4 @@ pytest==9.2.0
 
 # Config / typing
 pydantic==2.14.4
-python-dotenv==1.2.4
+python-dotenv==1.2.5
